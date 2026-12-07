@@ -99,15 +99,12 @@
  * no `event.name` at all — can land in the same file too. Reading all of
  * "shape A", "shape B" and "the Gemini event" naively would count one real
  * API call two or three times. The rule applied here, in `recordFromAttrs`:
- * a record whose `attributes['event.name']` starts with `gemini_cli.` or
- * equals `gen_ai.client.inference.operation.details` is recognised as
- * Gemini-native, and ONLY `gemini_cli.api_response` yields a usage record;
- * a record with NO `event.name` is still recognised as Gemini-native (and
- * skipped) when it carries `gen_ai.agent.name: 'gemini-cli'` (quoted
- * verbatim in telemetry.md's span attribute list) or `installation.id`
- * (only ever set by Gemini's own `getCommonAttributes()`). Every Gemini-
- * native record other than `gemini_cli.api_response` is silently skipped,
- * the same as any other record with no usage to report.
+ * only Gemini CLI's native response yields a usage record for that client.
+ * Other events under `gemini_cli.` are ignored, as are semantic logs/spans
+ * identified as Gemini CLI by an explicit client name, or by its raw-export
+ * signature: `installation.id` plus its Google GenAI/Vertex provider name.
+ * The standard event name alone does NOT identify Gemini CLI; other clients
+ * may use it for their only copy of the usage.
  *
  * ## Token semantics
  *
@@ -181,8 +178,8 @@ import { MEASUREMENT } from '../../core/schema.js';
 const EXTS = ['.jsonl', '.ndjson', '.json', '.log'];
 
 const GEMINI_API_RESPONSE = 'gemini_cli.api_response';
-const GEMINI_SEMANTIC_TWIN = 'gen_ai.client.inference.operation.details';
 const GEMINI_EVENT_PREFIX = 'gemini_cli.';
+const GEMINI_CLI_PROVIDERS = new Set(['gcp.gen_ai', 'gcp.vertex_ai']);
 
 // ---------------------------------------------------------------- helpers --
 
@@ -351,22 +348,23 @@ function fromGenAiUsage(attrs, { timestamp, requestId, resourceAttrs = {}, durat
   };
 }
 
+/** A shared event name, installation ID, or model vendor alone is not client identity. */
+function isGeminiCli(attrs, resourceAttrs = {}) {
+  const names = [
+    attrs['gen_ai.agent.name'], resourceAttrs['gen_ai.agent.name'],
+    attrs['service.name'], resourceAttrs['service.name'],
+  ];
+  if (names.some((name) => str(name)?.toLowerCase() === 'gemini-cli')) return true;
+  const provider = str(attrs['gen_ai.provider.name'] ?? attrs['gen_ai.system'])?.toLowerCase();
+  return str(attrs['installation.id']) !== null && GEMINI_CLI_PROVIDERS.has(provider);
+}
+
 /** Dispatch: Gemini-native dedup rule, then the standards-based mapping. */
 function recordFromAttrs(attrs, opts) {
   if (!attrs || typeof attrs !== 'object') return null;
-  const eventName = str(attrs['event.name']);
+  const eventName = str(attrs['event.name']) ?? opts.eventName;
   if (eventName === GEMINI_API_RESPONSE) return fromGeminiApiResponse(attrs, opts);
-  if (eventName && (eventName.startsWith(GEMINI_EVENT_PREFIX) || eventName === GEMINI_SEMANTIC_TWIN)) {
-    // A Gemini-native event that is not the api_response event, or the
-    // semantic twin of one we already counted — skip, not malformed.
-    return null;
-  }
-  // `telemetry.traces` (default false) also emits an `llm_call` SPAN with its
-  // own gen_ai.usage.* — same call, third copy. `gen_ai.agent.name: gemini-cli`
-  // is documented verbatim in telemetry.md's span attribute list, and
-  // `installation.id` is only ever set by Gemini's own getCommonAttributes(),
-  // so either one identifies a Gemini-native span with no event.name at all.
-  if (attrs['gen_ai.agent.name'] === 'gemini-cli' || attrs['installation.id'] !== undefined) return null;
+  if (eventName?.startsWith(GEMINI_EVENT_PREFIX) || isGeminiCli(attrs, opts.resourceAttrs)) return null;
   if (!hasUsage(attrs)) return null;
   return fromGenAiUsage(attrs, opts);
 }
@@ -395,6 +393,7 @@ function collectResourceSpans(rs, out) {
           requestId,
           resourceAttrs,
           durationMs: null,
+          eventName: str(ev.name),
         });
         if (rec) out.push(rec);
       }
@@ -413,6 +412,7 @@ function collectResourceLogs(rl, out) {
         requestId: str(lr.spanId),
         resourceAttrs,
         durationMs: null,
+        eventName: str(lr.eventName),
       });
       if (rec) out.push(rec);
     }
@@ -443,6 +443,7 @@ function collectBare(doc, out) {
     requestId: str(doc.spanId),
     resourceAttrs,
     durationMs,
+    eventName: str(doc.eventName),
   });
   if (rec) out.push(rec);
 }

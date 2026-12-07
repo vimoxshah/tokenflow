@@ -106,6 +106,27 @@ export async function refresh(opt = {}) {
     }
   }
 
+  const preparedFullFiles = new Map();
+  if (opt.full) {
+    for (const p of all) {
+      if (!detected.get(p.id)?.available || typeof p.prepareFull !== 'function') continue;
+      if (scopedFull && config.store?.keepRaw === false) {
+        throw new Error('refusing a scoped full snapshot rebuild while raw records are disabled');
+      }
+      const files = await p.prepareFull(ctx);
+      if (!opt.force) {
+        const keys = new Set(files.map((file) => file.key));
+        const missing = Object.entries(store.state.sources[p.id]?.files || {})
+          .filter(([key, file]) => file.records > 0 && !keys.has(key))
+          .map(([key]) => key);
+        if (missing.length) {
+          throw new Error('refusing a full rebuild with missing import files: ' + missing.join(', '));
+        }
+      }
+      preparedFullFiles.set(p.id, files);
+    }
+  }
+
   // A restored slice (see `tokenflow restore`) stands in for a source until the
   // real logs are read again. The moment a provider ingests for real, its
   // restored records are marked stale so the two can never be double counted.
@@ -219,7 +240,7 @@ export async function refresh(opt = {}) {
 
     try {
       if (typeof p.discover === 'function' && typeof p.ingestFile === 'function') {
-        const files = (await p.discover(ctx)) || [];
+        const files = preparedFullFiles.get(id) || (await p.discover(ctx)) || [];
         pr.files = files.length;
         // Oldest first: history fills in monotonically, so a budget-limited
         // first run always leaves a contiguous, explainable dataset.
@@ -230,15 +251,21 @@ export async function refresh(opt = {}) {
           if (!stat) continue;
           const plan = store.planFile(p.id, f.key, stat);
           if (plan.action === 'skip' && !opt.full) { pr.skipped++; report.filesSkipped++; continue; }
+          // Whole-file generic imports can only append after confirming the
+          // previously seen logical rows. File size cannot select a generation.
+          const checkSnapshot = f.appendOnlySnapshot && !opt.full && !!plan.prev;
           const fileRef = {
-            ...f, stat, gen: plan.gen,
-            start: plan.action === 'append' ? plan.start : 0,
-            state: plan.action === 'rewrite' ? {} : (plan.prev?.adapter ?? {}),
+            ...f, stat,
+            gen: checkSnapshot ? plan.prev.gen : plan.gen,
+            start: !f.appendOnlySnapshot && plan.action === 'append' ? plan.start : 0,
+            state: checkSnapshot || plan.action !== 'rewrite' ? (plan.prev?.adapter ?? {}) : {},
+            previouslyIngested: checkSnapshot,
           };
           let res;
           try {
             res = (await p.ingestFile(fileRef, ctx, makeEmit(fileRef))) || {};
           } catch (err) {
+            if (f.appendOnlySnapshot) pr.status = 'error';
             pr.notes.push(`${f.key}: ${err.message}`);
             continue;
           }
@@ -248,7 +275,7 @@ export async function refresh(opt = {}) {
           pr.bytes += Math.max(0, bytes);
           report.bytesRead += Math.max(0, bytes);
           report.malformed += res.malformed || 0;
-          store.commitFile(p.id, f.key, stat, plan.gen, res.offset ?? stat.size, res.records ?? 0, plan.prev?.gen);
+          store.commitFile(p.id, f.key, stat, fileRef.gen, res.offset ?? stat.size, res.records ?? 0, plan.prev?.gen);
           store.sourceState(p.id).files[f.key].adapter = fileRef.state;
           if (report.filesScanned % 200 === 0) {
             progress({ type: 'progress', provider: p.id, files: report.filesScanned, records: report.newRecords });

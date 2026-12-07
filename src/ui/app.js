@@ -10,7 +10,8 @@ import { computeView, resolveRange, QUICK_RANGES, EMPTY_FILTERS, addDays, daysBe
 import { providerDailySeries } from './provider-daily.js';
 import { compact, int, usd, pct, signedPct, shortDate, longDate, hourLabel, hourWindow, relativeTime, humanDuration, countdown, DOW } from '../core/units.js';
 import { INTERFACE_ORDER } from '../core/schema.js';
-import { renderReceiptMarkdown } from '../analytics/receipt.js';
+import { BRANCH_RECEIPT_TITLE, BRANCH_RECEIPT_COPY, BRANCH_RECEIPT_SCOPE, renderBranchReceiptMarkdown } from './branch-receipt.js';
+import { readRefreshStream } from './refresh-stream.js';
 import {
   el, svg, timeSeries, columns, hbars, donut, compositionBar, calendarHeatmap,
   matrix, scatter, sparkline, legend, table, miniBar, tooltip, observeWidth,
@@ -57,6 +58,8 @@ const S = {
   compare: null,
   tables: new Set(),
   refreshing: false,
+  /** @type {HTMLElement | null} */
+  refreshBanner: null,
   explorer: { page: 0, limit: 50, sort: 'ts', dir: 'desc', search: '', rows: [], total: 0, loading: false },
   /** Latest /api/live snapshot (live mode only; null in a static snapshot). */
   live: null,
@@ -943,6 +946,7 @@ function renderBanners() {
   if (SNAPSHOT) box.appendChild(freshnessBar());
   const stale = staleBuildBar();
   if (stale) box.prepend(stale);
+  if (S.refreshBanner) box.prepend(S.refreshBanner);
 }
 
 /**
@@ -1623,7 +1627,7 @@ function viewReceipts() {
   root.appendChild(box);
 
   root.appendChild(el('div', { class: 'banner info' }, [el('span', {
-    text: `Receipts cover the whole store (${int(R.totals.records)} turns, computed ${relativeTime(R.computedAt)}). The date and provider filters above do not apply here: a receipt is bounded by its branch, not by a window. Pull-request joins run from the CLI: tokenflow receipt --repo <path> --gh.`,
+    text: `Receipts cover the whole store (${int(R.totals.records)} turns, computed ${relativeTime(R.computedAt)}). Date and provider filters do not apply. These are branch estimates, not merge-bounded pull-request receipts. To join pull requests, run: tokenflow receipt --repo <path> --gh.`,
   })]));
 
   for (const repo of R.repos.slice(0, 12)) {
@@ -1655,7 +1659,7 @@ function viewReceipts() {
   return root;
 }
 
-/** One receipt, as a card with a copy-as-PR-comment action. */
+/** One branch-only estimate, with a copy action that preserves its scope. */
 function receiptDetail(repo, b) {
   const body = el('div', { class: 'receipt' });
   const head = el('div', { class: 'receipt-head' });
@@ -1694,20 +1698,20 @@ function receiptDetail(repo, b) {
   if (b.first && b.last) row('Window', `${shortDate(b.first.slice(0, 10))} → ${shortDate(b.last.slice(0, 10))}`);
   if (b.unpricedTurns) row('Unpriced turns', `${int(b.unpricedTurns)} (not in the total)`);
   body.appendChild(dl);
-  body.appendChild(el('p', { class: 'receipt-foot', text: `Estimated locally from the session logs on this machine with price table ${S.bundle.meta.pricingTableVersion}. No prompt or code content was read. Bounded by branch, not by a pull request — join PRs from the CLI with tokenflow receipt --gh.` }));
+  body.appendChild(el('p', { class: 'receipt-foot', text: `Estimated locally from the session logs on this machine with price table ${S.bundle.meta.pricingTableVersion}. No prompt or code content was read. ${BRANCH_RECEIPT_SCOPE} To join pull requests, run tokenflow receipt --gh.` }));
 
-  const copy = btn('Copy as PR comment', async () => {
-    const md = renderReceiptMarkdown(b, { repo: repo ? repo.repo : undefined, pricingVersion: S.bundle.meta.pricingTableVersion });
+  const copy = btn(BRANCH_RECEIPT_COPY, async () => {
+    const md = renderBranchReceiptMarkdown(b, { repo: repo ? repo.repo : undefined, pricingVersion: S.bundle.meta.pricingTableVersion });
     try {
       await navigator.clipboard.writeText(md);
       copy.textContent = 'Copied ✓';
-      setTimeout(() => { copy.textContent = 'Copy as PR comment'; }, 1400);
+      setTimeout(() => { copy.textContent = BRANCH_RECEIPT_COPY; }, 1400);
     } catch {
       // The clipboard API needs a secure context or a user gesture the browser accepted; fall back to showing the text.
-      openModal('Receipt (markdown)', el('pre', { class: 'mono', text: md }));
+      openModal('Branch receipt (Markdown)', el('pre', { class: 'mono', text: md }));
     }
   }, 'primary');
-  openModal('AI cost receipt', body, [copy]);
+  openModal(BRANCH_RECEIPT_TITLE, body, [copy]);
 }
 
 function insightsCard() {
@@ -2653,32 +2657,20 @@ async function doRefresh() {
   if (b) { b.disabled = true; b.textContent = '↻ Refreshing…'; }
   document.getElementById('view').classList.add('refreshing');
   renderHeaderMeta();
-  const status = el('div', { class: 'banner info' }, [el('span', { text: 'Scanning sources…' })]);
+  S.refreshBanner?.remove();
+  const statusText = el('span', { text: 'Scanning sources…' });
+  const status = el('div', { class: 'banner info', role: 'status' }, [statusText]);
+  S.refreshBanner = status;
   document.getElementById('banners').prepend(status);
   try {
     // Stream progress so a multi-gigabyte first scan shows life, and keep the
     // previous render on screen at reduced opacity — no skeleton, no jump.
     const res = await fetch('/api/refresh', { method: 'POST' });
     if (!res.ok) throw new Error(await res.text());
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    let report = null;
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split('\n');
-      buf = lines.pop();
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let ev;
-        try { ev = JSON.parse(line); } catch { continue; }
-        if (ev.type === 'progress') status.firstChild.textContent = `${ev.provider}: ${int(ev.files)} files, ${int(ev.records)} new records…`;
-        else if (ev.type === 'log') status.firstChild.textContent = ev.message;
-        else if (ev.type === 'done') report = ev.report;
-      }
-    }
+    const report = await readRefreshStream(res.body, (ev) => {
+      if (ev.type === 'progress') statusText.textContent = `${ev.provider}: ${int(ev.files)} files, ${int(ev.records)} new records…`;
+      else if (typeof ev.message === 'string') statusText.textContent = ev.message;
+    });
     // Preserve filters across the reload — the whole point of a refresh button.
     const keep = { ...S.filters };
     const keepRange = S.rangeId;
@@ -2687,17 +2679,19 @@ async function doRefresh() {
     S.filters = keep;
     if (keepRange !== 'custom') applyRange(keepRange, { silent: true });
     recompute();
-    status.textContent = '';
-    status.appendChild(el('span', {
-      text: report
-        ? `Refresh complete: ${int(report.newRecords)} new records from ${int(report.filesScanned)} changed files (${int(report.filesSkipped)} unchanged files skipped) in ${humanDuration(report.durationMs)}.${report.done ? '' : ' Budget reached — run refresh again to continue.'}`
-        : 'Refresh complete.',
-    }));
-    if (report && !report.done) status.appendChild(btn('Continue', () => doRefresh(), 'primary sm'));
-    setTimeout(() => status.remove(), 9000);
+    const summary = `${int(report.newRecords)} new records from ${int(report.filesScanned)} changed files (${int(report.filesSkipped)} unchanged files skipped) in ${humanDuration(report.durationMs)}.`;
+    statusText.textContent = report.done
+      ? `Refresh complete: ${summary}`
+      : `Refresh paused: ${summary} The time limit was reached. Continue to scan the remaining files.`;
+    if (!report.done) status.appendChild(btn('Continue', () => doRefresh(), 'primary sm'));
+    else setTimeout(() => {
+      if (S.refreshBanner === status) S.refreshBanner = null;
+      status.remove();
+    }, 9000);
   } catch (err) {
     status.className = 'banner';
-    status.textContent = 'Refresh failed: ' + err.message;
+    status.setAttribute('role', 'alert');
+    statusText.textContent = 'Refresh could not be confirmed: ' + err.message;
   } finally {
     S.refreshing = false;
     document.getElementById('view').classList.remove('refreshing');

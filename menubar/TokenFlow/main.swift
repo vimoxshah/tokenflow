@@ -74,7 +74,7 @@ struct TFStatus: Decodable {
         var severity: String?; var detail: String?
     }
     struct Freshness: Decodable {
-        var lastRefresh: String?; var ageMs: Double?; var staleAfterMs: Double?; var stale: Bool?
+        var lastRefresh: String?; var staleAfterMs: Double?
     }
     struct Watcher: Decodable {
         var pid: Int?; var mode: String?; var intervalSeconds: Double?; var cycles: Int?
@@ -220,15 +220,9 @@ struct TFStatus: Decodable {
     var `guard`: GuardBlock?
     var sparklines: Sparklines?
 
-    var lastRefreshDate: Date? { parseISO(freshness?.lastRefresh) }
-}
-
-func parseISO(_ s: String?) -> Date? {
-    guard let s else { return nil }
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = fractional.date(from: s) { return d }
-    return ISO8601DateFormatter().date(from: s)
+    func currentFreshness(at now: Date) -> (ageMs: Double?, stale: Bool) {
+        StatusPresentation.freshness(lastRefresh: freshness?.lastRefresh, staleAfterMs: freshness?.staleAfterMs, at: now)
+    }
 }
 
 // ========================================================== status loading ==
@@ -440,7 +434,7 @@ private func countdown(_ ms: Double?) -> String {
 
 private func relativeAge(_ msAgo: Double?) -> String {
     guard let msAgo else { return "never" }
-    if msAgo < 45_000 { return "just now" }
+    if msAgo < 60_000 { return "just now" }
     let min = Int(msAgo / 60_000)
     if min < 60 { return "\(min) min ago" }
     let hr = min / 60
@@ -492,16 +486,18 @@ private func guardColor(_ level: String?) -> Color {
     switch level {
     case "block": return TF.bad
     case "warn": return TF.warn
-    default: return TF.good
+    case "ok": return TF.good
+    default: return .secondary
     }
 }
 
 /// What the coloured dot means, spelled out for the tooltip.
 private func guardHelp(_ level: String?) -> String {
     switch level {
-    case "block": return "Guard would stop this session."
+    case "block": return "Stored usage reached a guard cap. This does not confirm that the session was stopped."
     case "warn": return "Guard is warning about this session."
-    default: return "Within your caps."
+    case "ok": return "No guard threshold exceeded in this snapshot."
+    default: return "No guard evaluation available."
     }
 }
 
@@ -624,7 +620,9 @@ final class StatusModel: ObservableObject {
 
     func load() {
         let next = loadStatus()
-        let escalated = next.flatMap { escalation(in: $0) }
+        let escalated: TFStatus.LiveSession? = next.flatMap {
+            $0.currentFreshness(at: Date()).stale ? nil : escalation(in: $0)
+        }
         status = next
         watcherLive = watcherLockIsLive()
         if let escalated { onEscalation?(escalated) }
@@ -971,7 +969,7 @@ struct AppActions {
     private func raiseCostCapAction() {
         let alert = NSAlert()
         alert.messageText = "Raise the cost cap"
-        alert.informativeText = "The guard stops a session once it passes this figure. Enter dollars."
+        alert.informativeText = "Enter a dollar cap. Enforcement requires an active guard hook."
         alert.addButton(withTitle: "Set cap")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
@@ -1413,7 +1411,7 @@ private struct BrandRow: View {
     let demo: Bool
     let live: Bool
     let stale: Bool
-    let updated: String
+    let updated: String?
     let everyN: Double?
 
     var body: some View {
@@ -1438,7 +1436,7 @@ private struct BrandRow: View {
     }
 
     private var subline: String {
-        var s = "updated \(updated)"
+        var s = updated.map { "updated \($0)" } ?? "last update unknown"
         if let n = everyN { s += " · every \(Int(n))s" }
         return s + " · local-only"
     }
@@ -1999,42 +1997,45 @@ private struct SessionBlockRow: View {
 
 // ============================================= glance sections (roadmap §3) ==
 //
-// Live ticker, today's receipts, guard state and per-source sparklines. Each
+// Live ticker, today's branch spend, guard state and per-source sparklines. Each
 // one is drawn only when its key is PRESENT in status.json: a file written
 // before these existed shows exactly what it showed before, not three new
 // rows apologising for data it was never asked to carry. A key that is present
 // but empty is a different fact, and gets an empty state that says so.
 
-/// How much of the context window this session is re-sending.
+/// Report context usage; show a gauge only against a declared guard cap.
 private struct ContextGauge: View {
     let tokens: Double?
-    let cap: Double
+    let cap: Double?
     let d: TFDensity
 
     var body: some View {
         // The fill is the accent, never a status colour: this is a quantity,
         // and status hues are reserved for the guard dot beside it.
         VStack(alignment: .trailing, spacing: 2) {
-            TFMeter(fraction: cap > 0 ? max(0, tokens ?? 0) / cap : 0,
-                    color: TF.accent, height: d.meterHeight)
-                .frame(width: 52)
+            if let ratio = StatusPresentation.contextRatio(tokens: tokens, declaredCap: cap) {
+                TFMeter(fraction: ratio, color: TF.accent, height: d.meterHeight)
+                    .frame(width: 52)
+                    .help("Usage relative to your configured context cap, not the model's context window.")
+            }
             Text(label).font(d.micro()).foregroundStyle(.secondary).monospacedDigit()
         }
     }
 
     private var label: String {
-        guard let t = tokens, t.isFinite else { return "of \(compactTokens(cap))" }
-        return "\(compactTokens(t)) of \(compactTokens(cap))"
+        guard let t = StatusPresentation.usageValue(tokens) else { return "Context n/a" }
+        if let cap, cap.isFinite, cap > 0 { return "\(compactTokens(t)) / \(compactTokens(cap)) cap" }
+        return "\(compactTokens(t)) context"
     }
 }
 
 private struct LiveSessionRow: View {
     let session: TFStatus.LiveSession
-    let contextCap: Double
+    let contextCap: Double?
     let d: TFDensity
     @Environment(\.colorScheme) private var cs
 
-    private var level: String? { session.guardState?.level }
+    private var level: String? { session.guardState?.declared == false ? nil : session.guardState?.level }
     private var place: String {
         session.project ?? session.repository ?? "unknown project"
     }
@@ -2045,7 +2046,7 @@ private struct LiveSessionRow: View {
     private var subtitle: String {
         var bits: [String] = []
         if let m = session.model, !m.isEmpty { bits.append(m) }
-        bits.append("\(session.turns ?? 0) turns")
+        if let turns = session.turns { bits.append("\(turns) turns") }
         if let sub = session.subagentTurns, sub > 0 { bits.append("\(sub) subagent") }
         return bits.joined(separator: " · ")
     }
@@ -2053,7 +2054,7 @@ private struct LiveSessionRow: View {
     var body: some View {
         HStack(spacing: DesignTokens.space[3]) {
             Circle().fill(guardColor(level)).frame(width: 7, height: 7)
-                .help(guardHelp(level))
+                .help(session.guardState?.declared == false ? "No guard caps configured." : guardHelp(level))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(d.body(.medium)).lineLimit(1).truncationMode(.middle)
                 Text(subtitle).font(d.micro()).foregroundStyle(.secondary)
@@ -2061,8 +2062,14 @@ private struct LiveSessionRow: View {
             }
             Spacer(minLength: DesignTokens.space[2])
             ContextGauge(tokens: session.contextTokens, cap: contextCap, d: d)
-            Text(moneyOrBlank(session.costUsd))
-                .font(d.figure()).frame(width: 46, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(session.costUsd.map(money) ?? "n/a").font(d.figure())
+                if let coverage = StatusPresentation.pricingCoverageLabel(session.coverage) {
+                    Text(coverage).font(d.micro()).foregroundStyle(.secondary)
+                }
+            }
+            .frame(minWidth: 46, alignment: .trailing)
+            .help("Estimated spend from priced turns in this snapshot.")
         }
         .padding(.horizontal, d.cardPadH).padding(.vertical, d.cardPadV)
         .background(RoundedRectangle(cornerRadius: DesignTokens.radiusSm, style: .continuous)
@@ -2082,13 +2089,13 @@ private struct ReceiptRow: View {
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.repo ?? "unknown repo").font(d.body(.medium)).lineLimit(1)
-                Text(item.branch ?? "no branch").font(d.micro())
+                Text(item.branch ?? "Unattributed").font(d.micro())
                     .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: DesignTokens.space[2])
-            Text("\(item.turns ?? 0) turns")
+            Text(item.turns.map { "\($0) turns" } ?? "turns n/a")
                 .font(d.microFigure(.regular)).foregroundStyle(.secondary)
-            Text(moneyOrBlank(item.costUsd))
+            Text(item.costUsd.map(money) ?? "n/a")
                 .font(d.figure()).frame(width: 46, alignment: .trailing)
         }
         .padding(.vertical, d.cardPadV / 2)
@@ -2303,9 +2310,7 @@ private struct GuardAlertCard: View {
     let onHover: (Bool) -> Void
 
     private var level: String? { session.guardState?.level }
-    private var headline: String {
-        level == "block" ? "Guard stopped a session." : "Guard is warning about a session."
-    }
+    private var headline: String { StatusPresentation.guardAlertHeadline(level: level) }
     private var detail: String {
         var bits = [session.project ?? session.repository ?? "a session"]
         if let b = session.branch, !b.isEmpty { bits.append(b) }
@@ -2530,16 +2535,7 @@ struct MenuContentView: View {
     /// One source of truth for "is it live": the watcher's own lock file,
     /// boot-verified. `status.watcher` only records that a watcher once ran.
     private var watcherLive: Bool { model.watcherLive }
-    private var updatedAge: Double? {
-        guard let d = s?.lastRefreshDate else { return nil }
-        return Date().timeIntervalSince(d) * 1000
-    }
-    /// What the context gauge measures against: the declared cap when there is
-    /// one, otherwise the 200K window every current frontier model shares.
-    private var contextCap: Double {
-        if let m = s?.guard?.policy?.maxContextTokens, m.isFinite, m > 0 { return m }
-        return 200_000
-    }
+    private var contextCap: Double? { s?.guard?.policy?.maxContextTokens }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -2549,12 +2545,13 @@ struct MenuContentView: View {
     }
 
     private var contentBody: some View {
-        VStack(alignment: .leading, spacing: d.sectionGap) {
+        let freshness = s?.currentFreshness(at: Date())
+        return VStack(alignment: .leading, spacing: d.sectionGap) {
             BrandRow(
                 demo: s?.demo == true,
-                live: watcherLive && hasData,
-                stale: s?.freshness?.stale ?? true,
-                updated: relativeAge(updatedAge),
+                live: watcherLive,
+                stale: freshness?.stale ?? true,
+                updated: (freshness?.ageMs).map { relativeAge($0) },
                 everyN: s?.watcher?.intervalSeconds)
 
             if let m = s?.milestones?.first {
@@ -2565,8 +2562,8 @@ struct MenuContentView: View {
                 HeroCard(today: today, days: s?.recentDays ?? [], velocity: s?.velocity)
 
                 // The glanceable trio, above the historical breakdowns: what
-                // is running now, what today cost per branch, what the guard
-                // is holding you to.
+                // was recently active, estimated daily branch spend, and the
+                // configured guard policy.
                 liveSection
                 receiptsSection
                 guardSection
@@ -2667,7 +2664,7 @@ struct MenuContentView: View {
                     errorLine("⚠︎ \(err)")
                 }
                 Divider()
-                ActionsBar(refreshing: model.refreshing, live: false,
+                ActionsBar(refreshing: model.refreshing, live: watcherLive,
                            dashboardStarting: model.dashboardStarting, actions: actions)
             }
 
@@ -2702,7 +2699,7 @@ struct MenuContentView: View {
                     }
                 }
                 if sessions.count > 3 {
-                    NoteText("\(sessions.count - 3) more running.")
+                    NoteText("\(sessions.count - 3) more at that refresh.")
                 }
             }
         }
@@ -2711,7 +2708,7 @@ struct MenuContentView: View {
     @ViewBuilder private var receiptsSection: some View {
         if let receipts = s?.receiptsToday {
             let items = receipts.items ?? []
-            SectionHeader("Today's receipts")
+            SectionHeader("Today's branch spend")
             if items.isEmpty {
                 NoteText("No branch spend recorded today.")
             } else {
@@ -2721,8 +2718,9 @@ struct MenuContentView: View {
                     }
                 }
                 if let total = receipts.totalCostUsd, total.isFinite {
-                    NoteText("\(money(total)) today across \(items.count) branches.")
+                    NoteText("Estimated total for today's activity: \(money(total)).")
                 }
+                NoteText("Daily branch snapshot, not a merged PR receipt.")
             }
         }
     }
@@ -2764,7 +2762,7 @@ struct MenuContentView: View {
     }
 
     private func verdictLine(_ v: TFStatus.GuardBlock.Verdict) -> String {
-        let head = "Last verdict \(v.level ?? "ok"), \(relativeAge(msSince(v.at)))"
+        let head = "Last evaluation: \(v.level ?? "unknown"), \(relativeAge(msSince(v.at)))"
         let reasons = (v.reasons ?? []).joined(separator: "; ")
         return reasons.isEmpty ? head + "." : head + ". " + reasons + "."
     }

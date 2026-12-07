@@ -119,7 +119,7 @@ fi
 echo "compiling with $(swiftc --version | head -1)"
 echo "targeting macOS $MACOS_FLOOR, arm64 + x86_64"
 # DesignTokens.swift is generated from design/tokens.yaml (`npm run design`);
-# the app is compiled from both files so it cannot drift from the dashboard.
+# the app compiles it with the UI and native status-presentation helpers.
 #
 # Once per architecture, then lipo'd together. An Apple Silicon runner builds an
 # arm64-only binary by default, which will not launch on any Intel Mac — and
@@ -134,7 +134,8 @@ for ARCH in arm64 x86_64; do
   echo "  · $ARCH"
   swiftc -O -swift-version 5 -target "$ARCH-apple-macos$MACOS_FLOOR" \
     -o "$TMP/TokenFlow-$ARCH" \
-    "$SRC" "$REPO/menubar/TokenFlow/DesignTokens.swift"
+    "$SRC" "$REPO/menubar/TokenFlow/DesignTokens.swift" \
+    "$REPO/menubar/TokenFlow/StatusPresentation.swift"
   SLICES+=("$TMP/TokenFlow-$ARCH")
 done
 lipo -create -output "$APP/Contents/MacOS/TokenFlow" "${SLICES[@]}"

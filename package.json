@@ -1,6 +1,6 @@
 {
   "name": "@vimoxshah/tokenflow",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Local-first, provider-agnostic analytics for the AI tokens you actually spend. Zero dependencies, nothing leaves your machine.",
   "type": "module",
   "license": "MIT",
@@ -21,6 +21,7 @@
     "design",
     "menubar/TokenFlow/AppIcon.icns",
     "menubar/TokenFlow/DesignTokens.swift",
+    "menubar/TokenFlow/StatusPresentation.swift",
     "menubar/TokenFlow/main.swift",
     "docs",
     "skills",

@@ -113,7 +113,7 @@ Starts the local server and opens a browser.
 | Flag | Default |
 |---|---|
 | `--port <n>` | `7799` |
-| `--host <addr>` | `127.0.0.1` — loopback only |
+| `--host <addr>` | `127.0.0.1` — loopback only (also accepts `localhost` and `::1`); for remote team access, use `tokenflow team serve` |
 | `--no-open` | don't launch a browser |
 
 ### `demo`
@@ -609,6 +609,14 @@ columns it found, infers a mapping, and previews five normalized rows.
 tokenflow import ~/Downloads/usage.csv --dry-run
 tokenflow import ~/Downloads/usage.csv --field timestamp=created_at --field input_tokens=prompt_tokens
 ```
+
+For CSV, TSV, JSON and SQLite, a changed file adds only an appended suffix after TokenFlow
+checks that the previously imported rows still match in order. SQLite queries should use a
+stable order, such as `ORDER BY` on an increasing unique key. If an export was rewritten,
+truncated, malformed, or originally imported without a snapshot fingerprint, TokenFlow keeps
+the existing totals and reports the issue rather than guessing. For a replacement of historical
+data, validate the complete export in a separate `TOKENFLOW_HOME` first. JSONL still follows
+its existing incremental byte-offset behavior.
 
 ### `restore <file.csv>`
 Rebuilds the store from a full export (`tokenflow export --csv --all`) and re-prices every

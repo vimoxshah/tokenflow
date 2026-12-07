@@ -396,6 +396,18 @@ test('receipt CLI separates turns after the exact GitHub merge instant and missi
   });
 });
 
+test('public PR attribution example emits only synthetic aggregate evidence', () => {
+  const script = fileURLToPath(new URL('../examples/pr-attribution/run.js', import.meta.url));
+  const summary = JSON.parse(execFileSync(process.execPath, [script], { encoding: 'utf8' }));
+  assert.deepEqual(summary, {
+    synthetic: true, currency: 'USD', costBasis: 'estimated; not billed',
+    throughMerge: { cost: 16, turns: 3 },
+    afterMergeSameCheckout: { cost: 2483, turns: 2 },
+    unattributedMissingBranch: { cost: 2.5, turns: 1 },
+    branchOnlyCost: 2499, totalCost: 2501.5,
+  });
+});
+
 // --------------------------------------------------------------- guard ---
 
 function withHome(fn) {
