@@ -67,15 +67,22 @@ export function splitCost(rec, book) {
   if (cost === null || cost === undefined || !(cost >= 0)) return { context: null, work: null };
   if (rec.cost_basis === 'measured' || !book) return { context: null, work: null };
   const opt = { tier: rec.service_tier ?? null };
-  const ctx = estimateCost({
+  const ctxTokens = {
     cache_read_tokens: rec.cache_read_tokens,
     cache_write_tokens: rec.cache_write_tokens,
     cache_refresh_tokens: rec.cache_refresh_tokens,
-  }, rec.model, rec.provider, book, opt);
-  const wk = estimateCost({
-    input_tokens: rec.input_tokens,
-    output_tokens: rec.output_tokens,
-  }, rec.model, rec.provider, book, opt);
+  };
+  const workTokens = { input_tokens: rec.input_tokens, output_tokens: rec.output_tokens };
+  const reports = (tokens) => Object.values(tokens).some((value) => value != null);
+  if (!reports(ctxTokens) && !reports(workTokens)) return { context: null, work: null };
+  // Divide an existing estimate only among the buckets that contributed to
+  // it. An omitted bucket contributes zero to this split; an activity-only
+  // row with no usage at all must still remain unpriced.
+  const estimateBucket = (tokens) => reports(tokens)
+    ? estimateCost(tokens, rec.model, rec.provider, book, opt)
+    : { cost: 0 };
+  const ctx = estimateBucket(ctxTokens);
+  const wk = estimateBucket(workTokens);
   if (ctx.cost === null || wk.cost === null) return { context: null, work: null };
   const sum = ctx.cost + wk.cost;
   if (!(sum > 0)) return { context: 0, work: cost };

@@ -28,6 +28,7 @@ test('npm package includes the native build inputs for menubar --app', () => {
       'scripts/build-menubar-app.sh',
       'menubar/TokenFlow/AppIcon.icns',
       'menubar/TokenFlow/DesignTokens.swift',
+      'menubar/TokenFlow/StatusPresentation.swift',
       'menubar/TokenFlow/main.swift',
     ]) {
       assert.ok(entries.has(file), `${file} must be present in the published package`);

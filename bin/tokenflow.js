@@ -25,7 +25,7 @@ import { computeView } from '../src/analytics/index.js';
 import { compact, int, usd, pct, signedPct, longDate, shortDate, relativeTime, humanDuration } from '../src/core/units.js';
 import { streamRecordsCsv, exportFilename } from '../src/export/csv.js';
 import { buildSnapshot } from '../src/export/html-snapshot.js';
-import { startServer } from '../src/server/server.js';
+import { dashboardHost, dashboardOrigin, startServer } from '../src/server/server.js';
 import { validateUsage } from '../src/core/validate.js';
 import { MAPPABLE_FIELDS, parseDelimited } from '../src/providers/generic/index.js';
 import { stringifyYaml, parseYaml } from '../src/core/yaml.js';
@@ -347,7 +347,7 @@ async function cmdDashboard() {
   // reads it straight out of config.yaml — so the server must bind THAT port
   // rather than a hardcoded default the rest of the app has never heard of.
   const port = Number(flags.port) || Number(cfg.ui?.port) || 7799;
-  const host = flags.host || '127.0.0.1';
+  const host = dashboardHost(flags.host || '127.0.0.1');
   const wantOpen = flags.open !== false && flags['no-open'] !== true;
 
   // Already serving? Then this invocation is a second Dashboard click, not a
@@ -355,7 +355,7 @@ async function cmdDashboard() {
   const { pingServer } = await import('../src/server/server.js');
   const alive = await pingServer({ host, port });
   if (alive) {
-    const url = `http://${host}:${port}`;
+    const url = dashboardOrigin(host, port);
     console.log(`\n  ${C.b}Tokenflow${C.r} ${C.dim}already serving${C.r}`);
     console.log(`  ${C.c}${url}${C.r}`);
     console.log(`  ${C.dim}${int(alive.records)} records · started elsewhere · loopback only${C.r}\n`);

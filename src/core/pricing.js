@@ -5,8 +5,8 @@
  *
  * 1. **Never invent a price.** A model with no entry and no user override
  *    produces `estimated_cost: null` and is listed in the "pricing not
- *    configured" report, ranked by token volume. A `$0` is only ever a real
- *    measured zero.
+ *    configured" report, ranked by token volume. No reported token usage
+ *    means no estimate; known free or explicitly zero usage can still be $0.
  * 2. **Every rate has a source.** Each entry names the `PRICING_SOURCES` key it
  *    came from, so `tokenflow pricing --sources` can show where a number came
  *    from and when it was fetched. Third-party sources are marked as such.
@@ -90,7 +90,15 @@ export const BUILTIN_PRICES = [
   // ---- Anthropic — platform.claude.com, fetched 2026-08-20 ----------------
   { match: 'claude-(fable|mythos)-5', in: 10, out: 50, cacheRead: 1, cacheWrite: 12.5, cacheRefresh: 20, src: 'anthropic' },
   { match: 'claude-opus-4-(1|0)|claude-4-1-opus|claude-4-opus', in: 15, out: 75, cacheRead: 1.5, cacheWrite: 18.75, cacheRefresh: 30, src: 'legacy' },
-  { match: 'claude-opus-(5|4-8|4-7|4-6|4-5)', in: 5, out: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheRefresh: 10, src: 'anthropic' },
+  // Opus 5 is a distinct API ID, not a prefix for newer families (e.g. 5.5).
+  // Keep supported namespace and pinned-snapshot forms for historical usage.
+  {
+    match: '^claude-opus-(5|4-8|4-7|4-6|4-5)$'
+      + '|^anthropic/claude-opus-(5|4-8|4-7|4-6|4-5)$'
+      + '|^((global|us|eu|apac)\\.)?anthropic\\.claude-opus-(5|4-8|4-7|4-6-v1|4-5-20251101-v1:0)$'
+      + '|^claude-opus-4-5[-@]20251101$',
+    in: 5, out: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheRefresh: 10, src: 'anthropic',
+  },
   { match: 'claude-sonnet-5', in: 2, out: 10, cacheRead: 0.2, cacheWrite: 2.5, cacheRefresh: 4, src: 'anthropic' },
   { match: 'claude-sonnet-4-(6|5)|claude-sonnet-4($|-2)', in: 3, out: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheRefresh: 6, src: 'anthropic' },
   { match: 'claude-haiku-4-5|claude-4-5-haiku', in: 1, out: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheRefresh: 2, src: 'anthropic' },
@@ -255,12 +263,14 @@ export function estimateCost(tok, model, provider, book, opt = {}) {
   const { mult: tm, tier } = tierMultiplier(opt.tier ?? null, provider);
   let cost = 0;
   let partial = false;
+  let hasPricedUsage = false;
   const add = (tokens, rate) => {
     if (tokens === null || tokens === undefined) return;
     if (rate === null || rate === undefined || !Number.isFinite(rate)) {
       if (tokens > 0) partial = true;
       return;
     }
+    hasPricedUsage = true;
     cost += (tokens / 1e6) * rate * tm;
   };
   add(tok.input_tokens, p.in);
@@ -277,6 +287,12 @@ export function estimateCost(tok, model, provider, book, opt = {}) {
     add(write, p.cacheWrite);
   }
   if (!Number.isFinite(cost)) return { cost: null, basis: null, partial: true, tier, tierMult: tm, src: p.src };
+  // Recognizing a model does not establish what it spent. If none of its
+  // reported usage can be priced, do not hand analytics a priced $0. Likewise,
+  // known zero-cost buckets cannot make up for unpriced positive usage.
+  if (!hasPricedUsage || (partial && cost === 0)) {
+    return { cost: null, basis: null, partial, tier, tierMult: tm, src: null };
+  }
   return { cost, basis: 'estimated', partial, tier, tierMult: tm, src: p.src ?? null };
 }
 

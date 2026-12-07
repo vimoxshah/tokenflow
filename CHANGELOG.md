@@ -3,7 +3,7 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.4.2
 
 ### Fixed
 
@@ -17,6 +17,17 @@ All notable changes to TokenFlow are recorded here. Versions follow
   or monthly grouping.
 - Include native build sources in the npm package for `menubar --app`, and
   generate the release demo from an isolated, verified synthetic store.
+
+- Prevent repeated generic snapshots from double-counting existing rows.
+- Keep standard OpenTelemetry inference records without re-counting Gemini CLI twins.
+- Report absent or unpriceable usage as unknown, not zero.
+- Keep the personal dashboard loopback-only and explain interrupted refreshes.
+- Distinguish daily branch spend, stale data, and advisory guard results in the menu bar.
+
+### Added
+
+- A synthetic example that runs the actual packaged PR receipt CLI and shows
+  merge-bounded estimates, post-merge usage, and unattributed usage separately.
 
 ### Docs
 

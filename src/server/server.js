@@ -12,6 +12,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isIP } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { buildBundle, queryRecords, rootDir } from '../core/bundle.js';
 import { refresh } from '../core/ingest.js';
@@ -35,7 +36,20 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+/** The personal dashboard has no remote-access mode; use team serve for that. */
+export function dashboardHost(host) {
+  if (host === 'localhost') return '127.0.0.1';
+  if (host === '::1' || host === '[::1]') return '::1';
+  if (typeof host === 'string' && isIP(host) === 4 && host.startsWith('127.')) return host;
+  throw new Error('The personal dashboard only supports loopback hosts. Use tokenflow team serve for remote team access.');
+}
+
+export function dashboardOrigin(host, port) {
+  return `http://${host === '::1' ? '[::1]' : host}:${port}`;
+}
+
 export async function startServer({ port = 7799, host = '127.0.0.1', open = false, token = null } = {}) {
+  host = dashboardHost(host);
   const ROOT = rootDir();
   const UI = path.join(ROOT, 'src', 'ui');
   await loadProviders();
@@ -89,7 +103,7 @@ export async function startServer({ port = 7799, host = '127.0.0.1', open = fals
       // origin in the same browser must not be able to poke this API.
       if (req.method !== 'GET' && authToken) {
         const given = url.searchParams.get('token') || req.headers['x-tokenflow-token'];
-        const sameSite = !req.headers.origin || req.headers.origin === `http://${host}:${port}` || req.headers.origin === `http://localhost:${port}`;
+        const sameSite = !req.headers.origin || req.headers.origin === dashboardOrigin(host, boundPort) || req.headers.origin === `http://localhost:${boundPort}`;
         if (!sameSite && given !== authToken) return send(res, 403, 'text/plain', 'forbidden');
       }
 
@@ -274,7 +288,7 @@ export async function startServer({ port = 7799, host = '127.0.0.1', open = fals
   // address() is `string` for a pipe/socket and AddressInfo for TCP.
   const bound = server.address();
   boundPort = typeof bound === 'object' && bound !== null ? bound.port : port;
-  const addr = `http://${host}:${boundPort}`;
+  const addr = dashboardOrigin(host, boundPort);
   return { server, url: addr, token: authToken, close: () => new Promise((r) => server.close(r)) };
 }
 

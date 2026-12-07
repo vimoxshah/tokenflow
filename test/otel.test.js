@@ -142,6 +142,60 @@ test('otel: Gemini gemini_cli.api_response token semantics, and its semantic twi
   assert.ok(!dump.includes('STOP'), 'finish_reasons is not on the metadata allow-list');
 });
 
+test('otel: standard inference events from other clients are not mistaken for Gemini CLI duplicates', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tokenflow-otel-origin-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'inference.jsonl');
+  const eventName = 'gen_ai.client.inference.operation.details';
+  const attributes = (provider, model, response, extra = {}) => ({
+    'event.timestamp': '2026-01-15T12:00:00.000Z',
+    'gen_ai.provider.name': provider,
+    'gen_ai.response.model': model,
+    'gen_ai.response.id': response,
+    'gen_ai.usage.input_tokens': 80,
+    'gen_ai.usage.cache_read.input_tokens': 30,
+    'gen_ai.usage.output_tokens': 9,
+    ...extra,
+  });
+  const raw = (attrs) => ({ attributes: { 'event.name': eventName, ...attrs } });
+  const wireLog = (serviceName, logRecords) => ({
+    resourceLogs: [{
+      resource: { attributes: { 'service.name': serviceName } },
+      scopeLogs: [{ logRecords }],
+    }],
+  });
+  const wire = (name, attrs) => ({ eventName: name, attributes: attrs });
+
+  fs.writeFileSync(file, [
+    raw(attributes('openai', 'gpt-4o-mini', 'openai-event', { 'installation.id': 'independent-app-id' })),
+    wireLog('independent-gateway', [wire(eventName, attributes('gcp.gen_ai', 'gemini-2.5-flash', 'google-event'))]),
+    raw(attributes('gcp.vertex_ai', 'gemini-2.5-flash', 'vertex-twin', { 'installation.id': 'gemini-cli-install' })),
+    wireLog('gemini-cli', [
+      wire('gemini_cli.api_response', {
+        'event.timestamp': '2026-01-15T12:00:00.000Z',
+        model: 'gemini-2.5-flash',
+        prompt_id: 'gemini-native',
+        input_token_count: 80,
+        cached_content_token_count: 30,
+        output_token_count: 9,
+      }),
+      wire(eventName, attributes('gcp.gen_ai', 'gemini-2.5-flash', 'native-twin')),
+    ]),
+  ].map((row) => JSON.stringify(row)).join('\n') + '\n');
+
+  const { records, result } = await ingestFixtureAsync(otel, file);
+  assert.equal(result.malformed, 0);
+  assert.deepEqual(
+    records.map((r) => [r.request_id, r.provider, r.input_tokens, r.cache_read_tokens, r.output_tokens]),
+    [
+      ['openai-event', 'openai', 50, 30, 9],
+      ['google-event', 'google', 50, 30, 9],
+      ['gemini-native', 'google', 50, 30, 9],
+    ],
+  );
+  assert.ok(!JSON.stringify(records).includes('independent-app-id'), 'source installation IDs remain private');
+});
+
 test('otel: a file that is a single JSON document (no JSON Lines) is read the same way', async () => {
   const { records, result } = await ingestFixtureAsync(otel, 'otel-genai-single.json');
   assert.equal(records.length, 1);

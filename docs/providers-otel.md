@@ -74,7 +74,9 @@ Gemini CLI logs two records per API call to the same file when telemetry is on: 
 `gemini_cli.api_response` event (all the token fields) and a semantic twin,
 `gen_ai.client.inference.operation.details`, that repeats the same usage under the
 standards-based attribute names. This adapter recognizes the pairing and counts the call once,
-from `gemini_cli.api_response` only.
+from `gemini_cli.api_response` only. It suppresses only semantic records identified as coming
+from Gemini CLI, not all events sharing the standard name. For example, an independently
+instrumented service using the Gemini API can still report its usage through standard events.
 
 ## Pointing another tool's OTLP file exporter here
 

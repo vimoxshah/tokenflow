@@ -220,6 +220,7 @@ including a closed command palette that stayed on the page. See the
 | `anthropic` | `~/.claude*/projects/**/*.jsonl` | per-request input, output, cache read/write, thinking |
 | `openai` | `~/.codex/sessions/**/*.jsonl` | per-turn fresh/cached input, cache write, output, reasoning |
 | `opencode` | opencode.db (XDG data dir) | per-request fresh input, cache read/write, output |
+| `otel` | OTLP files or Gemini CLI telemetry | usage from instrumented clients; provider and pricing coverage depend on what the client reports |
 | `hermes` | `~/.hermes/state.db` | per-session-per-model tokens, measured cost when recorded |
 | `cline` | `~/.cline/data/sessions/**` | sessions + model only — this source has no token counts |
 | `cursor` | cursor ai-code-tracking db | AI-authored edits per commit |
@@ -229,7 +230,15 @@ including a closed command palette that stayed on the page. See the
 | `mock` | — | deterministic demo data, always labelled |
 
 New adapters drop into `src/providers/<id>/index.js` or `$TOKENFLOW_HOME/providers/*.js`; new
-providers and models appear in every chart automatically. See [docs/providers.md](docs/providers.md).
+providers and models can appear wherever the source provides the necessary fields.
+A model name alone is not token or price coverage: activity-only sources do not report
+spend, unknown rates are not free, and estimated spend is not a bill. See
+[what each adapter can measure](docs/providers.md).
+
+For a reproducible, synthetic example of which usage belongs to a merged PR, run
+`node examples/pr-attribution/run.js` from a checkout or extracted npm package.
+The dashboard and menu bar show branch spend; the PR-aware CLI joins supplied PR
+metadata and distinguishes usage through merge from later work on the same checkout.
 
 ## Correctness guarantees
 

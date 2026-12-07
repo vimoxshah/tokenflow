@@ -28,12 +28,13 @@
  * Unmapped token fields stay `null` — the importer never fills a gap with 0.
  */
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { createProvider } from '../../core/registry.js';
 import { readLines } from '../../core/jsonl.js';
 import { paths } from '../../core/config.js';
-import { MEASUREMENT } from '../../core/schema.js';
+import { MEASUREMENT, hashId } from '../../core/schema.js';
 import { openReadOnly } from '../../core/sqlite.js';
 
 export const MAPPABLE_FIELDS = [
@@ -106,52 +107,54 @@ export default createProvider({
     for (const m of loadMappings(ctx)) {
       for (const f of expandGlobs(m.files)) {
         let stat;
+        const fmt = formatOf(m, f);
         try { stat = fs.statSync(f); } catch { continue; }
-        out.push({ key: `${m.name}:${path.basename(f)}`, path: f, stat, mapping: m });
+        // A live SQLite writer may commit only to its WAL, with the main
+        // file's size and mtime unchanged until the next checkpoint.
+        if (fmt === 'sqlite') {
+          const wal = fs.statSync(f + '-wal', { throwIfNoEntry: false });
+          if (wal) stat = { ...stat, size: stat.size + wal.size, mtimeMs: Math.max(stat.mtimeMs, wal.mtimeMs) };
+        }
+        out.push({
+          key: `${m.name}:${path.basename(f)}`, path: f, stat, mapping: m,
+          appendOnlySnapshot: fmt !== 'jsonl',
+        });
       }
     }
     return out;
   },
 
+  // Validate and stage whole-file inputs before the engine changes any
+  // generations during an explicit full rebuild.
+  async prepareFull(ctx) {
+    const files = await this.discover(ctx);
+    return files.map((ref) => {
+      if (!ref.appendOnlySnapshot) return ref;
+      return { ...ref, preparedSnapshot: stageSnapshot(ref, ref.mapping, formatOf(ref.mapping, ref.path)) };
+    });
+  },
+
   async ingestFile(ref, ctx, emit) {
     const m = ref.mapping;
-    const fmt = (m.format || inferFormat(ref.path)).toLowerCase();
+    const fmt = formatOf(m, ref.path);
+    if (fmt !== 'jsonl') {
+      const { pending, next } = ref.preparedSnapshot || stageSnapshot(ref, m, fmt);
+      for (const rec of pending) emit(rec);
+      if (ref.state) ref.state.logicalSnapshot = next;
+      return { offset: ref.stat.size, records: pending.length, malformed: 0 };
+    }
+
     let records = 0;
     let malformed = 0;
-    let offset = ref.stat.size;
-    let seq = 0;
-
-    const push = (row) => {
-      const rec = mapRow(row, m, seq++);
-      if (!rec) { malformed++; return; }
-      emit(rec);
-      records++;
-    };
-
-    if (fmt === 'jsonl') {
-      const res = readLines(ref.path, (line) => {
-        try { push(JSON.parse(line)); } catch { malformed++; }
-      }, { start: ref.start });
-      offset = res.offset;
-    } else if (fmt === 'json') {
-      const d = JSON.parse(fs.readFileSync(ref.path, 'utf8'));
-      const rows = Array.isArray(d) ? d : (d.records || d.data || d.usage || []);
-      for (const r of rows) push(r);
-    } else if (fmt === 'csv' || fmt === 'tsv') {
-      const rows = parseDelimited(fs.readFileSync(ref.path, 'utf8'), fmt === 'tsv' ? '\t' : ',');
-      for (const r of rows) push(r);
-    } else if (fmt === 'sqlite') {
-      const db = openReadOnly(ref.path);
+    const res = readLines(ref.path, (line) => {
       try {
-        const sql = m.query || `SELECT * FROM "${String(m.table).replace(/"/g, '""')}"`;
-        for (const r of db.prepare(sql).all()) push(r);
-      } finally {
-        db.close();
-      }
-    } else {
-      throw new Error(`unsupported format "${fmt}" for ${ref.path}`);
-    }
-    return { offset, records, malformed };
+        const rec = mapRow(JSON.parse(line), m, records + malformed);
+        if (!rec) { malformed++; return; }
+        emit(rec);
+        records++;
+      } catch { malformed++; }
+    }, { start: ref.start });
+    return { offset: res.offset, records, malformed };
   },
 
   /** Exposed for tests and for `tokenflow import --dry-run`. */
@@ -159,6 +162,66 @@ export default createProvider({
     return mapRow(row, mapping, 0);
   },
 });
+
+// Whole-file formats cannot use a byte offset: JSON wrappers, delimited
+// headers and quoted values, and SQLite pages can all change on append.
+// Commit only a verified row suffix, never replace the previous generation.
+function stageSnapshot(ref, mapping, fmt) {
+  const previous = ref.state?.logicalSnapshot;
+  if (ref.previouslyIngested && !previous) {
+    throw new Error('cannot verify the prior import (no snapshot fingerprint); preserved existing totals');
+  }
+  const rows = readSnapshot(ref.path, mapping, fmt);
+  if (previous && rows.length < previous.count) {
+    throw new Error('import snapshot has fewer rows; preserved existing totals');
+  }
+  const prefixCount = previous?.count ?? 0;
+  const hash = createHash('sha256');
+  const pending = [];
+  let prefixMatched = prefixCount === 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const rec = row && typeof row === 'object' && !Array.isArray(row) ? mapRow(row, mapping, i) : null;
+    if (!rec) throw new Error('invalid mapped row ' + (i + 1) + '; preserved existing totals');
+    hash.update(JSON.stringify(rec) + '\n');
+    if (i + 1 === prefixCount) prefixMatched = hash.copy().digest('hex') === previous.hash;
+    if (i >= prefixCount) {
+      rec.id ||= hashId('generic-snapshot', ref.key || ref.path, String(i));
+      pending.push(rec);
+    }
+  }
+  if (!prefixMatched) {
+    throw new Error('previously imported rows changed or were reordered; preserved existing totals');
+  }
+  return { pending, next: { count: rows.length, hash: hash.digest('hex') } };
+}
+
+function readSnapshot(file, mapping, fmt) {
+  if (fmt === 'json') {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const rows = Array.isArray(data) ? data : (data?.records || data?.data || data?.usage);
+    if (!Array.isArray(rows)) throw new Error('expected a JSON array of usage rows');
+    return rows;
+  }
+  if (fmt === 'csv' || fmt === 'tsv') {
+    return parseDelimited(fs.readFileSync(file, 'utf8'), fmt === 'tsv' ? '\t' : ',', { strict: true });
+  }
+  if (fmt === 'sqlite') {
+    const db = openReadOnly(file);
+    try {
+      const table = String(mapping.table).replace(/"/g, '""');
+      const sql = mapping.query || 'SELECT * FROM "' + table + '"';
+      return db.prepare(sql).all();
+    } finally {
+      db.close();
+    }
+  }
+  throw new Error('unsupported format "' + fmt + '" for ' + file);
+}
+
+function formatOf(mapping, file) {
+  return (mapping.format || inferFormat(file)).toLowerCase();
+}
 
 export function mapRow(row, m, seq) {
   const f = m.fields || {};
@@ -224,7 +287,7 @@ export function normalizeTs(v, format) {
 }
 
 /** RFC4180-ish delimited parser: quotes, escaped quotes, embedded newlines. */
-export function parseDelimited(text, delim = ',') {
+export function parseDelimited(text, delim = ',', { strict = false } = {}) {
   const rows = [];
   let row = [];
   let cell = '';
@@ -248,10 +311,12 @@ export function parseDelimited(text, delim = ',') {
     }
     cell += c;
   }
+  if (strict && q) throw new Error('incomplete quoted field in delimited import');
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   if (!rows.length) return [];
   const header = rows[0].map((h) => h.trim().replace(/^﻿/, ''));
   return rows.slice(1).map((r) => {
+    if (strict && r.length !== header.length) throw new Error('delimited row does not match the header');
     const o = {};
     header.forEach((h, i) => { o[h] = r[i]; });
     return o;
