@@ -1,6 +1,6 @@
 cask "tokenflow" do
-  version "1.4.1"
-  sha256 "37eecf4f4dc924157c67b69d26addc651592f1e4d08f74cbbfa99a0ec70eb7ee"
+  version "1.4.2"
+  sha256 "f5bea076be89d1791d0e397d47a5a6bebe6bf8622eb1a380194dd52903fec2a7"
 
   url "https://github.com/vimoxshah/tokenflow/releases/download/v#{version}/TokenFlow-#{version}.dmg"
   name "TokenFlow"
