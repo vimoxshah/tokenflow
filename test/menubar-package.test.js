@@ -12,6 +12,7 @@ test('npm package includes the native build inputs for menubar --app', () => {
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-npm-pack-'));
   try {
     const args = ['pack', '--dry-run', '--json', '--ignore-scripts'];
+    /** @type {import("node:child_process").ExecFileSyncOptionsWithStringEncoding} */
     const options = {
       cwd: REPO,
       encoding: 'utf8',
