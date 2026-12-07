@@ -6,9 +6,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   splitCost, promptTokens, isAttributableBranch, buildReceipts, sessionStats, evaluateGuard,
   renderReceiptMarkdown, renderReceiptsTable, renderSessionStats, renderGuard, UNATTRIBUTED,
@@ -350,6 +352,48 @@ test('receipt --branch --json: the portable receipt.v1 document, with the ticket
     if (prev === undefined) delete process.env.TOKENFLOW_HOME; else process.env.TOKENFLOW_HOME = prev;
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('receipt CLI separates turns after the exact GitHub merge instant and missing branches', () => {
+  withHome((home) => {
+    const day = '2026-08-21';
+    const prFile = path.join(home, 'prs.json');
+    fs.writeFileSync(prFile, JSON.stringify([{
+      number: 478, headRefName: 'feat/x', additions: 101, deletions: 1,
+      createdAt: `${day}T09:00:00Z`, mergedAt: `${day}T12:00:00Z`,
+    }]));
+    const store = new Store();
+    const add = (timestamp, id, estimated_cost, git_branch = 'feat/x') => {
+      store.writer(day).write(encodeRecord(rec({
+        timestamp, id, request_id: id, estimated_cost, git_branch,
+        date: day, hour: 12, dow: 5, client: 'claude-code', interface: 'CLI',
+      })));
+    };
+    add(`${day}T08:59:59.999Z`, 'before-open', 6);
+    add(`${day}T09:00:00.000Z`, 'exact-open', 9);
+    add(`${day}T12:00:00.000Z`, 'exact-merge', 1);
+    add(`${day}T12:00:00.001Z`, 'after-merge', 1000);
+    add(`${day}T12:01:00.000Z`, 'stale-checkout', 1483);
+    add(`${day}T11:00:00.000Z`, 'missing-branch', 2.5, null);
+    store.closeWriters();
+
+    const cli = fileURLToPath(new URL('../bin/tokenflow.js', import.meta.url));
+    const invoke = (...args) => execFileSync(process.execPath,
+      [cli, 'receipt', '--repo', 'repo', '--prs', prFile, ...args], { encoding: 'utf8' });
+    const { receipt } = JSON.parse(invoke('--pr', '478', '--json'));
+    assert.equal(receipt.costUsd, 16);
+    assert.equal(receipt.turns, 3);
+    assert.equal(receipt.window.last, `${day}T12:00:00.000Z`);
+
+    const { repos: [repo] } = JSON.parse(invoke('--json'));
+    const [branch] = repo.branches;
+    assert.equal(branch.prWindow.beforeOpened.cost, 6);
+    assert.deepEqual([branch.prWindow.afterMerge.turns, branch.prWindow.afterMerge.cost], [2, 2483]);
+    assert.equal(branch.branch.cost, 2499);
+    assert.equal(repo.unattributed.cost, 2.5);
+    assert.equal(repo.cost, 2501.5);
+    assert.match(invoke('--pr', '478', '--md'), /After the merge, same branch \| .*\*\*not\*\* counted above/);
+  });
 });
 
 // --------------------------------------------------------------- guard ---

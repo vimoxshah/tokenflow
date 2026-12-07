@@ -3,6 +3,26 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- Compare PR merge cutoffs as timestamps, so a turn one millisecond after a
+  whole-second GitHub merge stays outside the PR receipt.
+- Preserve the model and checkout of an unfinished Codex turn when a later
+  turn changes settings, including across an incremental refresh.
+- Replay mutable source totals on a provider-scoped full refresh without
+  dropping visible OpenCode rows or affecting other providers.
+- Keep the Overview provider chart daily when the main chart uses weekly
+  or monthly grouping.
+- Include native build sources in the npm package for `menubar --app`, and
+  generate the release demo from an isolated, verified synthetic store.
+
+### Docs
+
+- Clarify that FOCUS-shaped numbers are estimates, not reconciled bills,
+  and that the export does not link PRs to shipped releases.
+
 ## 1.4.1 — 2026-09-16
 
 The macOS app would not launch for most people who installed it. Nothing else changed.

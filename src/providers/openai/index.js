@@ -68,6 +68,11 @@ const MARKS = ['"token_count"', '"session_meta"', '"thread_settings_applied"', '
 const VENDORS = new Set(['openai', 'anthropic', 'google', 'gemini', 'deepseek', 'zai', 'z.ai', 'xai', 'mistral', 'azure', 'bedrock', 'vertex', 'ollama']);
 
 const USAGE_FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
+const ATTRIBUTION_FIELDS = [
+  'routeProvider', 'cwd', 'model', 'sessionId', 'threadId', 'gitRepository',
+  'gitBranch', 'threadSource', 'source', 'originator', 'cliVersion', 'agentRole',
+  'effort', 'tier', 'contextWindow', 'planType',
+];
 
 export function codexHomes(ctx) {
   const configured = ctx?.config?.sources?.openai?.paths;
@@ -214,19 +219,31 @@ export default createProvider({
     let records = 0;
     let malformed = 0;
 
+    // Thread settings can change before the next turn boundary arrives. Bind
+    // the attribution to the first usage event, not to the mutable thread
+    // settings at the time we eventually flush that turn.
+    const attribution = () => Object.fromEntries(ATTRIBUTION_FIELDS.map((key) => [key, s[key] ?? null]));
+
     /** The turn currently being accumulated. */
     let turn = s.openTurn
-      ? { id: s.openTurn.id, firstTs: s.openTurn.firstTs, lastTs: s.openTurn.lastTs, usage: TurnUsage.from(s.openTurn.usage), continued: true }
+      ? {
+        id: s.openTurn.id, firstTs: s.openTurn.firstTs, lastTs: s.openTurn.lastTs,
+        usage: TurnUsage.from(s.openTurn.usage), continued: true,
+        // Older saved cursors lack a snapshot; recover the best information we
+        // have before processing any more settings from the transcript.
+        attribution: s.openTurn.attribution ?? attribution(),
+      }
       : null;
 
-    const newTurn = (id, ts) => ({ id: id || null, firstTs: ts, lastTs: ts, usage: new TurnUsage(), continued: false });
+    const newTurn = (id, ts) => ({ id: id || null, firstTs: ts, lastTs: ts, usage: new TurnUsage(), continued: false, attribution: null });
 
-    const flushTurn = () => {
+    const flushTurn = (completion = null) => {
       if (!turn || !turn.usage.events) { turn = null; return; }
       const u = turn.usage.finish();
-      const routeProvider = (s.routeProvider || '').toLowerCase();
+      const a = turn.attribution ?? attribution();
+      const routeProvider = (a.routeProvider || '').toLowerCase();
       const isVendor = VENDORS.has(routeProvider);
-      const project = s.cwd ? path.basename(s.cwd) : null;
+      const project = a.cwd ? path.basename(a.cwd) : null;
       const inTotal = u.input_tokens;
       const cached = u.cached_input_tokens;
       // OpenAI's input_tokens INCLUDES cached_input_tokens; the schema wants
@@ -235,7 +252,7 @@ export default createProvider({
       if (!fresh && !cached && !u.output_tokens && !u.cache_write_input_tokens) { turn = null; return; }
       emit({
         timestamp: turn.lastTs,
-        model: s.model || null,
+        model: a.model,
         providerHint: isVendor ? routeProvider : null,
         gateway: routeProvider && !isVendor ? routeProvider : null,
         input_tokens: fresh,
@@ -244,36 +261,34 @@ export default createProvider({
         output_tokens: u.output_tokens,
         reasoning_tokens: u.reasoning_output_tokens,
         cache_refresh_tokens: null,
-        session_id: s.sessionId || ref.key,
-        conversation_id: s.threadId || null,
+        session_id: a.sessionId || ref.key,
+        conversation_id: a.threadId,
         request_id: turn.id,
         project,
-        repository: s.gitRepository || project,
-        git_branch: s.gitBranch || null,
-        category: s.threadSource === 'subagent' ? 'subagent' : 'main',
+        repository: a.gitRepository || project,
+        git_branch: a.gitBranch,
+        category: a.threadSource === 'subagent' ? 'subagent' : 'main',
         client: 'codex',
         application: 'Codex',
-        interfaceSignals: [s.source, s.originator, s.threadSource],
-        duration_ms: s.lastDuration ?? null,
+        interfaceSignals: [a.source, a.originator, a.threadSource],
+        duration_ms: completion?.duration_ms ?? null,
         metadata: {
-          cwd: s.cwd || null,
-          cli_version: s.cliVersion || null,
-          originator: s.originator || null,
-          source: s.source || null,
-          agent_role: s.agentRole || null,
-          reasoning_effort: s.effort || null,
-          service_tier: s.tier || null,
-          context_window: s.contextWindow ?? null,
-          time_to_first_token_ms: s.lastTtft ?? null,
-          plan_type: s.planType ?? null,
+          cwd: a.cwd,
+          cli_version: a.cliVersion,
+          originator: a.originator,
+          source: a.source,
+          agent_role: a.agentRole,
+          reasoning_effort: a.effort,
+          service_tier: a.tier,
+          context_window: a.contextWindow,
+          time_to_first_token_ms: completion?.time_to_first_token_ms ?? null,
+          plan_type: a.planType,
           token_count_events: turn.usage.events,
           usage_segments: turn.usage.segments,
           turn_continued: turn.continued || undefined,
         },
       });
       records++;
-      s.lastDuration = null;
-      s.lastTtft = null;
       turn = null;
     };
 
@@ -309,12 +324,12 @@ export default createProvider({
           return;
         }
         if (d.type === 'turn_context') {
-          if (p.cwd) s.cwd = p.cwd;
-          if (p.model) s.model = p.model;
           if (p.turn_id && (!turn || turn.id !== p.turn_id)) {
             flushTurn();
             turn = newTurn(p.turn_id, d.timestamp);
           }
+          if (p.cwd) s.cwd = p.cwd;
+          if (p.model) s.model = p.model;
           return;
         }
         if (d.type === 'event_msg' && p.type === 'thread_settings_applied') {
@@ -335,9 +350,7 @@ export default createProvider({
           return;
         }
         if (d.type === 'event_msg' && p.type === 'task_complete') {
-          s.lastDuration = p.duration_ms ?? null;
-          s.lastTtft = p.time_to_first_token_ms ?? null;
-          if (turn && (turn.id === null || !p.turn_id || turn.id === p.turn_id)) flushTurn();
+          if (turn && (turn.id === null || !p.turn_id || turn.id === p.turn_id)) flushTurn(p);
           return;
         }
         if (!(d.type === 'event_msg' && p.type === 'token_count')) return;
@@ -351,6 +364,9 @@ export default createProvider({
         // Sessions from older builds have no turn markers; treat each event as
         // its own turn rather than dropping the usage.
         if (!turn) turn = newTurn(null, d.timestamp);
+        turn.attribution ??= attribution();
+        if (info.model_context_window) turn.attribution.contextWindow = info.model_context_window;
+        if (p.rate_limits?.plan_type) turn.attribution.planType = p.rate_limits.plan_type;
         turn.usage.add(last);
         turn.lastTs = d.timestamp;
         if (turn.id === null) flushTurn();
@@ -361,7 +377,10 @@ export default createProvider({
     // A turn still open at EOF keeps accumulating on the next refresh, so no
     // partial record is written for it and none is written twice.
     s.openTurn = turn && turn.usage.events
-      ? { id: turn.id, firstTs: turn.firstTs, lastTs: turn.lastTs, usage: turn.usage.toJSON() }
+      ? {
+        id: turn.id, firstTs: turn.firstTs, lastTs: turn.lastTs,
+        usage: turn.usage.toJSON(), attribution: turn.attribution,
+      }
       : null;
     if (turn && !turn.id) flushTurn();
 

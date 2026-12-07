@@ -195,9 +195,12 @@ export const LONG_LIVED_BRANCH = /^(main|master|trunk|develop|dev|staging|releas
  * @returns {{idx:number}|'after'}
  */
 function prSlot(ts, sorted) {
+  const turnTime = Date.parse(ts);
   for (let i = 0; i < sorted.length; i++) {
     // An open PR (no mergedAt) owns everything after the last merge.
-    if (!sorted[i].mergedAt || ts <= sorted[i].mergedAt) return { idx: i };
+    // GitHub emits whole seconds; local turns include milliseconds. Compare
+    // instants so e.g. 12:00:00.001Z is after, not before, 12:00:00Z.
+    if (!sorted[i].mergedAt || turnTime <= Date.parse(sorted[i].mergedAt)) return { idx: i };
   }
   return 'after';
 }
@@ -251,7 +254,11 @@ export function createReceiptBuilder(opt = {}) {
     prIndex.get(k).push(p);
   }
   // Merged PRs by merge time, then any open PR last (it owns what follows the last merge).
-  for (const list of prIndex.values()) list.sort((a, b) => String(a.mergedAt || '9999') < String(b.mergedAt || '9999') ? -1 : 1);
+  for (const list of prIndex.values()) list.sort((a, b) => {
+    if (!a.mergedAt) return b.mergedAt ? 1 : 0;
+    if (!b.mergedAt) return -1;
+    return Date.parse(a.mergedAt) - Date.parse(b.mergedAt);
+  });
   const prsFor = (repo, branch) => prIndex.get(`${repo} ${branch}`) || prIndex.get(` ${branch}`) || null;
 
   const repos = new Map();
@@ -284,7 +291,7 @@ export function createReceiptBuilder(opt = {}) {
       } else {
         addRec(B.perPr[slot.idx], rec, split);
         const created = B.prs[slot.idx].createdAt;
-        if (slot.idx === B.prs.length - 1 && created && rec.timestamp < created) addRec(B.beforeOpened, rec, split);
+        if (slot.idx === B.prs.length - 1 && created && Date.parse(rec.timestamp) < Date.parse(created)) addRec(B.beforeOpened, rec, split);
       }
     }
   }
