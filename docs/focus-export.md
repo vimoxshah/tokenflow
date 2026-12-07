@@ -19,7 +19,7 @@ billed" without a custom importer.
   escaping (`src/export/csv.js`) so a comma or quote inside a value (Tags, always) is
   quoted correctly rather than corrupting the column count.
 
-## Honesty note: read this before wiring the CLI
+## Cost basis: estimates, not billing data
 
 **Every number in this export is a local estimate at list price, never a measured
 invoice, never a network round trip.** FOCUS's four cost columns, `BilledCost`,
@@ -32,6 +32,8 @@ twice, so it survives even if a downstream tool only shows one column:
 
 - `ChargeDescription`: `"Estimated coding agent token spend at list price; not an invoice."`
 - `Tags`: a JSON object with `"costBasis": "estimated"`.
+
+**Keep this export separate from reconciled billing data.** A populated `BilledCost` cell in this file is still an estimate. Do not use it to represent invoice charges, effective allocated cost, or conformance with the FOCUS specification. The branch export does not split usage at PR merge or link it to a shipped release.
 
 This project's own null contract still applies (see
 [exports-and-budgets.md](exports-and-budgets.md)): a missing value is an **empty cell,
@@ -95,8 +97,7 @@ flagged for whichever stream next revises the receipt schema.
 
 ## Running the export
 
-Proposed CLI contract (the flags this stream's mapping was built against; wiring them
-into `bin/` is a separate stream's task):
+Available CLI commands:
 
 ```bash
 tokenflow export --focus                 # writes tokenflow-focus-<date>.csv to the cwd
@@ -104,7 +105,7 @@ tokenflow export --focus --out <dir>      # writes it into <dir> instead
 tokenflow team --focus                    # the team rollup, FOCUS-shaped
 ```
 
-`tokenflow export --focus` is expected to build its rows from this machine's branch
+`tokenflow export --focus` builds its rows from this machine's branch
 receipts (the same source `tokenflow receipt --csv` reads; see
 [exports-and-budgets.md](exports-and-budgets.md)) via `focusRowsFromReceipts()`, then
 `toCsv()`, then write `tokenflow-focus-YYYY-MM-DD.csv` (see `exportFilename()` in
@@ -112,13 +113,10 @@ receipts (the same source `tokenflow receipt --csv` reads; see
 `tokenflow-focus` as the prefix) to the current directory, or to `--out <dir>` when
 given.
 
-`tokenflow team --focus` is expected to call `focusRowsFromDaily()` with the raw
+`tokenflow team --focus` calls `focusRowsFromDaily()` with the raw
 `*.jsonl` lines read back from the sync folder (one JSON object per line), **not**
 `aggregate()`'s `trendDays`, which `src/core/team.js` truncates to the last 28 days for
-rendering and is not export-grade. This shape (`{date, inputTokens, outputTokens,
-requests, estCostUsd, machineId, machineName?, developer?}` per line) is a proposed
-contract from this stream, not yet wired into `src/core/team.js` or `bin/`; confirm it
-before wiring.
+rendering and is not export-grade. Team sync must be configured before using this command. The daily ledger is not a per-PR or per-release dataset.
 
 ## Who ingests this
 

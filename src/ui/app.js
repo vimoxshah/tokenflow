@@ -7,8 +7,7 @@
  * produce a number that disagrees with `tokenflow status`.
  */
 import { computeView, resolveRange, QUICK_RANGES, EMPTY_FILTERS, addDays, daysBetween, previousPeriod } from '../analytics/index.js';
-import { indexCube, filterCube } from '../analytics/aggregate.js';
-import { calculateDimensionSeries } from '../analytics/dimensions.js';
+import { providerDailySeries } from './provider-daily.js';
 import { compact, int, usd, pct, signedPct, shortDate, longDate, hourLabel, hourWindow, relativeTime, humanDuration, countdown, DOW } from '../core/units.js';
 import { INTERFACE_ORDER } from '../core/schema.js';
 import { renderReceiptMarkdown } from '../analytics/receipt.js';
@@ -1784,13 +1783,7 @@ function providerDailyCard() {
   const v = S.view;
   const metric = S.providerMetric;
 
-  // Recompute the stack under the selected metric from the same filtered rows
-  // computeView used; indexCube of the bundle gives us the accessor layout.
-  const ix = indexCube(S.bundle.cube);
-  const rows = filterCube(ix, { ...v.filters, from: v.range.from, to: v.range.to });
-  const bucketOf = (d) => d;
-  const buckets = v.series.map((s) => s.key);
-  const stack = calculateDimensionSeries(rows, ix, 'p', buckets, { topN: 6, bucketOf, metric });
+  const stack = providerDailySeries(S.bundle.cube, v, metric);
 
   const scale = S.colors.provider;
   const keys = stack.keys.map((k) => ({ key: k, label: k, color: k === 'Other' ? OTHER_COLOR : scale.get(k) }));

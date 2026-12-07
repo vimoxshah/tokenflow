@@ -148,6 +148,9 @@ export async function refresh(opt = {}) {
       store.state.stale.push([fileId(id, id), st.gen || 1]);
       st.gen = (st.gen || 1) + 1;
       st.cursor = null;
+      // Mutable-row adapters also remember usage already emitted per row.
+      // A new generation must replay those totals, not calculate old deltas.
+      delete st.tails;
       st.records = 0;
     }
   }

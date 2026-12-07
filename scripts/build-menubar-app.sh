@@ -75,13 +75,13 @@ tar -xzf "$TGZ" -C "$APP/Contents/Resources/cli"
 BUNDLED_CLI="$APP/Contents/Resources/cli/package/bin/tokenflow.js"
 [ -f "$BUNDLED_CLI" ] || { echo "error: bundled CLI missing at $BUNDLED_CLI" >&2; exit 1; }
 
-# Keep only what the CLI actually executes. docs/, skills/, examples/ and
-# scripts/ are never read at runtime — they appear in printed hints and nothing
-# opens them — and they are four fifths of the tarball. Whatever remains still
+# Keep only what the bundled CLI needs for normal runtime use. Prune the
+# docs, examples and native build inputs used by npm/source installations.
+# Whatever remains still
 # came from `npm pack`, so the bundle is a subset of the published package and
 # never a file npm does not ship.
 ( cd "$APP/Contents/Resources/cli/package" \
-  && rm -rf docs skills examples scripts \
+  && rm -rf docs skills examples scripts menubar \
      README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md "Refresh & Open Dashboard.command" )
 [ -f "$BUNDLED_CLI" ] || { echo "error: pruning removed the CLI" >&2; exit 1; }
 [ -d "$APP/Contents/Resources/cli/package/src" ] || { echo "error: pruning removed src/" >&2; exit 1; }

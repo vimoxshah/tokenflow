@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sqliteAvailable } from '../src/core/sqlite.js';
 
 /**
  * Store + end-to-end refresh behaviour. Each test gets its own TOKENFLOW_HOME so
@@ -176,6 +177,56 @@ test('a scoped --full re-ingest is idempotent and leaves other sources alone', a
       assert.equal(after.records, 2, `still 2 records after scoped full #${i + 1}`);
       assert.equal(after.tokens, before.tokens, 'token totals unchanged');
     }
+  });
+});
+
+test('scoped --full resets fetch adapter tails without changing another source', { skip: !sqliteAvailable() }, async () => {
+  await withHome(async (dir, m) => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { default: opencode } = await import('../src/providers/opencode/index.js');
+    const dbFile = path.join(dir, 'opencode.db');
+    const db = new DatabaseSync(dbFile);
+    try {
+      db.exec(`
+        CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT);
+        CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, directory TEXT, agent TEXT, version TEXT);
+        CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+      `);
+      const t = Date.parse('2026-08-01T10:00:00Z');
+      db.prepare('INSERT INTO message VALUES (?,?,?,?,?)').run('m1', 's1', t, t, JSON.stringify({
+        role: 'assistant', modelID: 'claude-sonnet-4', tokens: { input: 100, output: 20 },
+      }));
+    } finally {
+      db.close();
+    }
+
+    const file = path.join(dir, 'other.jsonl');
+    fs.writeFileSync(file, JSON.stringify({ ts: '2026-08-01T10:00:00Z', in: 70, out: 5, s: 'other', id: 'other' }) + '\n');
+    const p = makeProvider(m.registry.createProvider, file, 'other');
+    const other = { ...p, ingestFile: (ref, c, emit) => p.ingestFile({ ...ref, _readLines: m.jsonl }, c, emit) };
+    const registry = [opencode, other];
+    const config = { sources: { opencode: { db: dbFile } } };
+
+    const first = await m.ingest.refresh({ registry, providers: ['opencode', 'other'], config });
+    assert.equal(first.newRecords, 2);
+    const before = m.bundle.buildBundle().health;
+    const previous = new m.store.Store().state.sources;
+    assert.equal(previous.opencode.records, 1);
+    assert.equal(previous.opencode.tails.m1.f.input_tokens, 100);
+
+    for (let i = 0; i < 2; i++) {
+      const rebuilt = await m.ingest.refresh({ registry, providers: ['opencode'], config, full: true });
+      assert.equal(rebuilt.newRecords, 1, 'replay accounts for the full original message');
+      const state = new m.store.Store().state.sources;
+      assert.equal(state.opencode.records, 1);
+      assert.deepEqual(state.other, previous.other, 'out-of-scope provider state is unchanged');
+      const after = m.bundle.buildBundle().health;
+      assert.equal(after.records, before.records);
+      assert.equal(after.tokens, before.tokens);
+    }
+
+    const incremental = await m.ingest.refresh({ registry, providers: ['opencode'], config });
+    assert.equal(incremental.newRecords, 0, 'rebuilt tails still prevent duplicate records');
   });
 });
 

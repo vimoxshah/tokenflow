@@ -151,8 +151,23 @@ jobs:
           node-version: '24.x'
       - name: Generate demo data and export one-file dashboard
         run: |
+          # Both CLI processes must share a fresh store. Without TOKENFLOW_HOME,
+          # demo uses a process-local temp directory and export reads the default store.
+          export TOKENFLOW_HOME="$(mktemp -d /tmp/tokenflow-release-demo.XXXXXX)"
+          trap 'rm -rf -- "$TOKENFLOW_HOME"' EXIT
           node bin/tokenflow.js demo --no-open --no-serve
           node bin/tokenflow.js export --html tokenflow-dashboard-demo.html
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const html = fs.readFileSync('tokenflow-dashboard-demo.html', 'utf8');
+          const bundle = JSON.parse(html.match(/window\.__TOKENFLOW_BUNDLE__ = ([^\n]+);/)?.[1] || '{}');
+          const records = JSON.parse(html.match(/window\.__TOKENFLOW_RECORDS__ = ([^\n]+);/)?.[1] || '[]');
+          const sources = bundle.meta?.sources || [];
+          if (bundle.meta?.demo !== true || sources.length !== 1 || sources[0].id !== 'mock' || !records.length) {
+            throw new Error('Release dashboard must contain nonempty synthetic data from only the mock source');
+          }
+          console.log(`Verified ${records.length} synthetic demo records`);
+          JS
       - uses: actions/upload-artifact@v4
         with:
           name: demo-dashboard
