@@ -3,7 +3,7 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.4.3
 
 ### Fixed
 
