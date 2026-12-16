@@ -68,7 +68,7 @@ test('the existing Opus 5 rate never carries over to a different model ID', () =
 });
 
 test('Claude 5.5 and Fable 5.x models are priced at their own published rates, not an older family', () => {
-  const m = (model, tok) => estimateCost(tok, model, { id: 'anthropic', name: 'Anthropic' }, book);
+  const m = (model, tok) => estimateCost(tok, model, 'anthropic', book);
   const one = { input_tokens: 1e6, output_tokens: 1e6, cache_read_tokens: 1e6 };
   // Official page, platform.claude.com/docs/en/about-claude/pricing, 2026-12-16.
   assert.equal(m('claude-opus-5-5', one).cost, 4 + 20 + 0.2);
