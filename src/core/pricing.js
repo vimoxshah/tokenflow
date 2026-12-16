@@ -38,7 +38,7 @@ export const PRICING_TABLE_VERSION = '2026-08-20';
 export const PRICING_SOURCES = {
   anthropic: {
     url: 'https://platform.claude.com/docs/en/about-claude/pricing',
-    fetched: '2026-08-20',
+    fetched: '2026-12-16',
     confidence: 'official',
   },
   openai: {
@@ -87,7 +87,17 @@ export const PRICING_SOURCES = {
  * @type {{match:string,in:number,out:number,cacheRead?:number,cacheWrite?:number,cacheRefresh?:number,src:string}[]}
  */
 export const BUILTIN_PRICES = [
-  // ---- Anthropic — platform.claude.com, fetched 2026-08-20 ----------------
+  // ---- Anthropic — platform.claude.com, fetched 2026-08-20; the 5.x rows
+  // below re-checked against the same page on 2026-12-16 ----------------------
+  // Newer models first: first match wins, and several older patterns are
+  // prefixes of the newer IDs (`claude-sonnet-5` also matches `-5-5`).
+  { match: 'claude-(fable|mythos)-5-2', in: 8, out: 40, cacheRead: 0.2, cacheWrite: 10, cacheRefresh: 16, src: 'anthropic' },
+  { match: 'claude-(fable|mythos)-5-1', in: 10, out: 50, cacheRead: 0.25, cacheWrite: 12.5, cacheRefresh: 20, src: 'anthropic' },
+  { match: '^claude-opus-5-5$|^anthropic/claude-opus-5-5$|^((global|us|eu|apac)\\.)?anthropic\\.claude-opus-5-5$', in: 4, out: 20, cacheRead: 0.2, cacheWrite: 5, cacheRefresh: 8, src: 'anthropic' },
+  { match: 'claude-sonnet-5-5', in: 2, out: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheRefresh: 4, src: 'anthropic' },
+  // Haiku 5.5 charges 5x for prompts over 100K tokens ($0.50 in / $2.50 out);
+  // this is the up-to-100K rate, so a long-prompt Haiku workload is under-estimated.
+  { match: 'claude-haiku-5-5', in: 0.1, out: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheRefresh: 0.2, src: 'anthropic' },
   { match: 'claude-(fable|mythos)-5', in: 10, out: 50, cacheRead: 1, cacheWrite: 12.5, cacheRefresh: 20, src: 'anthropic' },
   { match: 'claude-opus-4-(1|0)|claude-4-1-opus|claude-4-opus', in: 15, out: 75, cacheRead: 1.5, cacheWrite: 18.75, cacheRefresh: 30, src: 'legacy' },
   // Opus 5 is a distinct API ID, not a prefix for newer families (e.g. 5.5).

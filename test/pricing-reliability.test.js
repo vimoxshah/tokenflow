@@ -60,7 +60,22 @@ test('the existing Opus 5 rate never carries over to a different model ID', () =
   assert.equal(book.lookup('claude-opus-4-5@20251101', 'anthropic').in, 5);
   assert.equal(book.lookup('global.anthropic.claude-opus-4-5-20251101-v1:0', 'anthropic').in, 5);
   assert.equal(book.lookup('us.anthropic.claude-opus-4-6-v1', 'anthropic').in, 5);
-  for (const model of ['claude-opus-50', 'claude-opus-5-5', 'claude-opus-5-exp', 'claude-opus-4-80', 'custom-claude-opus-5', 'notanthropic.claude-opus-5']) {
+  for (const model of ['claude-opus-50', 'claude-opus-5-exp', 'claude-opus-4-80', 'custom-claude-opus-5', 'notanthropic.claude-opus-5']) {
     assert.equal(book.lookup(model, 'anthropic'), null, model);
   }
+  // Opus 5.5 is a different model with its own published rate ($4 in, not $5).
+  assert.equal(book.lookup('claude-opus-5-5', 'anthropic').in, 4);
+});
+
+test('Claude 5.5 and Fable 5.x models are priced at their own published rates, not an older family', () => {
+  const m = (model, tok) => estimateCost(tok, model, { id: 'anthropic', name: 'Anthropic' }, book);
+  const one = { input_tokens: 1e6, output_tokens: 1e6, cache_read_tokens: 1e6 };
+  // Official page, platform.claude.com/docs/en/about-claude/pricing, 2026-12-16.
+  assert.equal(m('claude-opus-5-5', one).cost, 4 + 20 + 0.2);
+  assert.equal(m('claude-opus-5', one).cost, 5 + 25 + 0.5);
+  assert.equal(m('claude-sonnet-5-5', one).cost, 2 + 10 + 0.1);
+  assert.equal(m('claude-sonnet-5', one).cost, 2 + 10 + 0.2);
+  assert.equal(m('claude-haiku-5-5', one).cost, 0.1 + 0.5 + 0.01);
+  assert.equal(m('claude-fable-5-2', one).cost, 8 + 40 + 0.2);
+  assert.equal(m('claude-fable-5-1', one).cost, 10 + 50 + 0.25);
 });
