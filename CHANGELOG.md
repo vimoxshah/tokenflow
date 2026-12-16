@@ -3,6 +3,17 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- Price Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.1/5.2 at their own
+  published rates. Opus 5.5 had no price row since the 1.4.2 exact-ID Opus rule,
+  so its spend showed as $0; Sonnet 5.5 cache reads were charged at the Sonnet 5
+  rate, and Fable 5.2 at the Fable 5 rate. Rates re-checked against
+  platform.claude.com/docs/en/about-claude/pricing on 2026-12-16. Haiku 5.5 uses
+  its up-to-100K-prompt rate, so long-prompt Haiku use is under-estimated.
+
 ## 1.4.2
 
 ### Fixed
