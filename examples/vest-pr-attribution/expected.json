@@ -1,0 +1,57 @@
+{
+  "allocations": [
+    {
+      "id": "explicit-pr",
+      "taskId": "task-pr-27",
+      "reason": "explicit-task",
+      "estimatedCents": 1200
+    },
+    {
+      "id": "before-merge",
+      "taskId": "task-pr-27",
+      "reason": "before-merge",
+      "estimatedCents": 400
+    },
+    {
+      "id": "same-reported-second",
+      "taskId": "UNLINKED",
+      "reason": "ambiguous-merge-order",
+      "estimatedCents": 250
+    },
+    {
+      "id": "next-task",
+      "taskId": "task-follow-up",
+      "reason": "explicit-task",
+      "estimatedCents": 2400
+    },
+    {
+      "id": "after-merge-no-id",
+      "taskId": "UNLINKED",
+      "reason": "at-or-after-merge",
+      "estimatedCents": 550
+    },
+    {
+      "id": "release-work",
+      "taskId": "task-release-142",
+      "reason": "explicit-task",
+      "estimatedCents": 300
+    }
+  ],
+  "ledgerCents": {
+    "pr": 1600,
+    "nextTask": 2400,
+    "releaseDirect": 300,
+    "unlinked": 800,
+    "total": 5100
+  },
+  "releaseView": {
+    "outcomeId": "v1.4.2-shipped",
+    "upstreamOutcomeId": "pr-27-merged",
+    "usageIds": [
+      "explicit-pr",
+      "before-merge",
+      "release-work"
+    ],
+    "estimatedCents": 1900
+  }
+}
