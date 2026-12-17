@@ -1,0 +1,24 @@
+{
+  "clock": "Milliseconds relative to 2026-12-07T12:00:00Z; bounds are inclusive.",
+  "pr": {
+    "taskId": "task-pr-27",
+    "outcomeId": "pr-27-merged",
+    "checkout": "feature/receipt",
+    "startMs": -60000,
+    "mergeBounds": [0, 999]
+  },
+  "next": {"taskId": "task-follow-up", "outcomeId": null},
+  "release": {
+    "taskId": "task-release-142",
+    "outcomeId": "v1.4.2-shipped",
+    "upstreamOutcomeId": "pr-27-merged"
+  },
+  "usage": [
+    {"id":"explicit-pr","checkout":"feature/receipt","timeBounds":[240,240],"attributes":{"focus.task.id":"task-pr-27"},"estimatedCents":1200},
+    {"id":"before-merge","checkout":"feature/receipt","timeBounds":[-1,-1],"estimatedCents":400},
+    {"id":"same-reported-second","checkout":"feature/receipt","timeBounds":[0,0],"estimatedCents":250},
+    {"id":"next-task","checkout":"feature/receipt","timeBounds":[1000,1000],"attributes":{"focus.task.id":"task-follow-up"},"estimatedCents":2400},
+    {"id":"after-merge-no-id","checkout":"feature/receipt","timeBounds":[1001,1001],"estimatedCents":550},
+    {"id":"release-work","checkout":"main","timeBounds":[5000,5000],"attributes":{"focus.task.id":"task-release-142"},"estimatedCents":300}
+  ]
+}
