@@ -2,38 +2,56 @@
   "allocations": [
     {
       "id": "explicit-pr",
+      "workloadId": "tokenflow-demo",
+      "recordedTaskId": "task-pr-27",
       "taskId": "task-pr-27",
       "reason": "explicit-task",
+      "reviewRequired": false,
       "estimatedCents": 1200
     },
     {
       "id": "before-merge",
+      "workloadId": "tokenflow-demo",
+      "recordedTaskId": null,
       "taskId": "task-pr-27",
       "reason": "before-merge",
+      "reviewRequired": false,
       "estimatedCents": 400
     },
     {
       "id": "same-reported-second",
+      "workloadId": "tokenflow-demo",
+      "recordedTaskId": null,
       "taskId": "UNLINKED",
       "reason": "ambiguous-merge-order",
+      "reviewRequired": false,
       "estimatedCents": 250
     },
     {
       "id": "next-task",
+      "workloadId": "tokenflow-demo",
+      "recordedTaskId": "task-follow-up",
       "taskId": "task-follow-up",
       "reason": "explicit-task",
+      "reviewRequired": false,
       "estimatedCents": 2400
     },
     {
       "id": "after-merge-no-id",
+      "workloadId": "tokenflow-demo",
+      "recordedTaskId": null,
       "taskId": "UNLINKED",
       "reason": "at-or-after-merge",
+      "reviewRequired": false,
       "estimatedCents": 550
     },
     {
       "id": "release-work",
+      "workloadId": "tokenflow-demo",
+      "recordedTaskId": "task-release-142",
       "taskId": "task-release-142",
       "reason": "explicit-task",
+      "reviewRequired": false,
       "estimatedCents": 300
     }
   ],
@@ -44,6 +62,14 @@
     "unlinked": 800,
     "total": 5100
   },
+  "workloadTotals": [
+    {
+      "workloadId": "tokenflow-demo",
+      "linkedCents": 4300,
+      "unlinkedCents": 800,
+      "totalCents": 5100
+    }
+  ],
   "releaseView": {
     "outcomeId": "v1.4.2-shipped",
     "upstreamOutcomeId": "pr-27-merged",

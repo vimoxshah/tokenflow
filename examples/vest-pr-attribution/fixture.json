@@ -1,5 +1,6 @@
 {
   "clock": "Milliseconds relative to 2026-12-07T12:00:00Z; bounds are inclusive.",
+  "workloadId": "tokenflow-demo",
   "pr": {
     "taskId": "task-pr-27",
     "outcomeId": "pr-27-merged",
@@ -14,7 +15,7 @@
     "upstreamOutcomeId": "pr-27-merged"
   },
   "usage": [
-    {"id":"explicit-pr","checkout":"feature/receipt","timeBounds":[240,240],"attributes":{"focus.task.id":"task-pr-27"},"estimatedCents":1200},
+    {"id":"explicit-pr","checkout":"feature/receipt","timeBounds":[240,240],"attributes":{"focus.workload.id":"tokenflow-demo","focus.task.id":"task-pr-27"},"estimatedCents":1200},
     {"id":"before-merge","checkout":"feature/receipt","timeBounds":[-1,-1],"estimatedCents":400},
     {"id":"same-reported-second","checkout":"feature/receipt","timeBounds":[0,0],"estimatedCents":250},
     {"id":"next-task","checkout":"feature/receipt","timeBounds":[1000,1000],"attributes":{"focus.task.id":"task-follow-up"},"estimatedCents":2400},
