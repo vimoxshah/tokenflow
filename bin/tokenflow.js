@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { loadProviders, listProviders, getProvider } from '../src/core/registry.js';
 import { loadConfig, saveConfig, paths, ensureDirs, DEFAULT_CONFIG, merge } from '../src/core/config.js';
-import { refresh } from '../src/core/ingest.js';
+import { refresh, requireRawRecords } from '../src/core/ingest.js';
 import { buildBundle, queryRecords } from '../src/core/bundle.js';
 import { Store, readJson, writeJson } from '../src/core/store.js';
 import { computeView } from '../src/analytics/index.js';
@@ -867,6 +867,7 @@ async function cmdCompact() {
     console.log(`  ${C.dim}pass --recount to rebuild the aggregates and re-derive the record counts anyway.${C.r}`);
     return;
   }
+  requireRawRecords(loadConfig());
   if (stale) {
     const res = compactShards(store);
     console.log(`  ${C.g}✓${C.r} compacted ${res.shards} shard(s): kept ${int(res.kept)}, dropped ${int(res.dropped)}.`);
@@ -959,6 +960,7 @@ async function resetOneSource(id) {
   const { dropSourceRecords } = await import('../src/core/store.js');
   const { rebuildAggregates } = await import('../src/core/ingest.js');
 
+  requireRawRecords(loadConfig());
   const res = dropSourceRecords(store, id);
   delete store.state.sources[id];
   const rb = rebuildAggregates(store);

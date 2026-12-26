@@ -24,6 +24,14 @@ import { loadConfig, paths } from './config.js';
 import { readJson, writeJson, truncateFile } from './store.js';
 import { repoRootOf } from './repo.js';
 
+/** Rebuilding from shards would discard every aggregate that has no raw record. */
+export function requireRawRecords(config) {
+  if (config.store?.keepRaw === false) {
+    throw new Error('cannot rebuild aggregates from stored records while raw records are disabled (store.keepRaw: false). '
+      + 'Use refresh --full only if all sources are enabled and their complete logs are available.');
+  }
+}
+
 /**
  * @param {object} opt
  * @param {string[]} [opt.providers] provider ids; defaults to config.providers or all detected
@@ -106,13 +114,12 @@ export async function refresh(opt = {}) {
     }
   }
 
+  if (scopedFull) requireRawRecords(config);
+
   const preparedFullFiles = new Map();
   if (opt.full) {
     for (const p of all) {
       if (!detected.get(p.id)?.available || typeof p.prepareFull !== 'function') continue;
-      if (scopedFull && config.store?.keepRaw === false) {
-        throw new Error('refusing a scoped full snapshot rebuild while raw records are disabled');
-      }
       const files = await p.prepareFull(ctx);
       if (!opt.force) {
         const keys = new Set(files.map((file) => file.key));
@@ -135,6 +142,7 @@ export async function refresh(opt = {}) {
     for (const id of wanted) {
       if (!detected.get(id)?.available) continue;
       if (!store.state.restored.bySource[id]) continue;
+      if (!opt.full) requireRawRecords(config);
       store.state.stale.push([fileId('restore', id), store.state.restored.gen || 1]);
       delete store.state.restored.bySource[id];
       supersededRestore = true;
@@ -303,7 +311,9 @@ export async function refresh(opt = {}) {
   report.durationMs = Date.now() - t0;
   store.state.lastRefreshDurationMs = report.durationMs;
   writeJson(`${paths().data}/project-paths.json`, { paths: [...projectPaths] });
-  if (scopedFull || supersededRestore) {
+  // A global --full has already rebuilt the aggregates directly from the
+  // source logs. Without raw storage a second pass would reset them to empty.
+  if (scopedFull || (supersededRestore && config.store?.keepRaw !== false)) {
     progress({ type: 'log', message: 'compacting superseded records…' });
     store.closeWriters();
     const compacted = compactShards(store);

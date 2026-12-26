@@ -107,6 +107,12 @@ exits non-zero with the record count at risk and the reason each source is unrea
 Fix the path and retry, run an incremental `refresh`, restore from an export, or pass
 `--force` if you really do mean discard.
 
+With `store.keepRaw: false`, `refresh --provider <id> --full` refuses to run even with
+`--force`. A scoped rebuild needs the raw records to preserve totals for other providers.
+An incremental refresh still works unless it would replace restored data. To rebuild an
+aggregate-only store, run `refresh --full` without `--provider` only if all sources are
+enabled and their complete logs are available.
+
 ### `dashboard` (aliases: `serve`, `ui`)
 Starts the local server and opens a browser.
 
@@ -649,6 +655,8 @@ trail, price provenance) is not part of the CSV contract. Restored records carry
 A restored slice is provisional. The next `refresh` that actually reaches a source's logs
 marks the restored records for that source stale, compacts them away and rebuilds the
 aggregates — so a restore and a real re-read can never be double counted.
+With `store.keepRaw: false`, an incremental refresh that would replace restored records
+stops before changing the store. See [refresh](#refresh) for the full rebuild option.
 
 ### `config show|path|export|import`
 ```bash
@@ -690,6 +698,10 @@ Record counts in `state.json` accumulate as records are ingested. After a restor
 re-ingest, or a compaction they are re-derived from the records that actually survived — so the
 stored count is the store's real size, not a lifetime total. `--recount` forces that derivation
 on demand.
+
+With `store.keepRaw: false`, compaction that would rebuild totals (including `--recount`)
+and `reset --source <id> --yes` refuse to run. Both need the stored records to reconstruct
+the remaining history.
 
 ### `reset --yes`
 Deletes ingested data. Config, pricing and mappings are kept.

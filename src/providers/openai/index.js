@@ -229,9 +229,9 @@ export default createProvider({
       ? {
         id: s.openTurn.id, firstTs: s.openTurn.firstTs, lastTs: s.openTurn.lastTs,
         usage: TurnUsage.from(s.openTurn.usage), continued: true,
-        // Older saved cursors lack a snapshot; recover the best information we
-        // have before processing any more settings from the transcript.
-        attribution: s.openTurn.attribution ?? attribution(),
+        // Recover missing snapshots on older cursors with usage. An empty
+        // turn still needs to bind settings when the first usage arrives.
+        attribution: s.openTurn.attribution ?? (s.openTurn.usage?.events ? attribution() : null),
       }
       : null;
 
@@ -305,7 +305,14 @@ export default createProvider({
         const p = d.payload || {};
 
         if (d.type === 'session_meta') {
-          s.sessionId = p.session_id || p.id || null;
+          const sessionId = p.session_id || p.id || null;
+          if (s.sessionId && sessionId && s.sessionId !== sessionId) {
+            // A file can contain multiple sessions. Finish the old turn before
+            // accepting a reused turn ID or inheriting another session's branch.
+            flushTurn();
+            for (const key of ATTRIBUTION_FIELDS) delete s[key];
+          }
+          s.sessionId = sessionId;
           s.threadId = p.id || null;
           s.cwd = p.cwd || s.cwd || null;
           s.originator = p.originator || s.originator || null;
@@ -374,9 +381,9 @@ export default createProvider({
       { start: ref.start, must: MARKS },
     );
 
-    // A turn still open at EOF keeps accumulating on the next refresh, so no
-    // partial record is written for it and none is written twice.
-    s.openTurn = turn && turn.usage.events
+    // A refresh can land between the turn marker and its first token_count.
+    // Keep the ID so resumed snapshots still belong to a single turn.
+    s.openTurn = turn?.id
       ? {
         id: turn.id, firstTs: turn.firstTs, lastTs: turn.lastTs,
         usage: turn.usage.toJSON(), attribution: turn.attribution,
