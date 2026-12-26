@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { sqliteAvailable } from '../src/core/sqlite.js';
@@ -243,6 +245,76 @@ test('keepRaw:false skips the record shards but still builds the cube', async ()
     const store = new m.store.Store();
     assert.equal(store.listShards().length, 0, 'no request-level shards written');
     assert.ok(store.cube().rows.length > 0, 'but the cube is still built');
+  });
+});
+
+test('keepRaw:false protects other providers and cursors during scoped refresh, compact and reset', async () => {
+  await withHome(async (dir, m) => {
+    const registry = ['a', 'b'].map((id) => {
+      const file = path.join(dir, id + '.jsonl');
+      fs.writeFileSync(file, JSON.stringify({ ts: '2026-08-01T10:00:00Z', in: 10, out: 5, s: id, id }) + '\n');
+      const p = makeProvider(m.registry.createProvider, file, id);
+      return { ...p, ingestFile: (ref, c, emit) => p.ingestFile({ ...ref, _readLines: m.jsonl }, c, emit) };
+    });
+    const options = { registry, config: { store: { keepRaw: false } } };
+    const snapshot = () => {
+      const store = new m.store.Store();
+      return [store.state, store.cube(), store.sessions(), store.activity(), store.listShards()];
+    };
+    const first = await m.ingest.refresh(options);
+    assert.equal(first.newRecords, 2);
+    const before = snapshot();
+
+    for (const force of [false, true]) {
+      await assert.rejects(
+        m.ingest.refresh({ ...options, providers: ['a'], full: true, force }),
+        /raw records are disabled/,
+      );
+      assert.deepEqual(snapshot(), before);
+    }
+
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(options.config));
+    const cli = fileURLToPath(new URL('../bin/tokenflow.js', import.meta.url));
+    for (const args of [['compact', '--recount'], ['reset', '--source', 'a', '--yes']]) {
+      const result = spawnSync(process.execPath, [cli, ...args], {
+        env: { ...process.env, TOKENFLOW_HOME: dir }, encoding: 'utf8',
+      });
+      assert.equal(result.status, 1, args.join(' '));
+      assert.match(result.stderr, /raw records are disabled/);
+      assert.deepEqual(snapshot(), before);
+    }
+
+    const full = await m.ingest.refresh({ ...options, full: true });
+    assert.equal(full.newRecords, 2, 'a global rebuild can still read both sources');
+    const store = new m.store.Store();
+    assert.equal(store.sessionList().length, 2);
+    assert.deepEqual(store.listShards(), []);
+  });
+});
+
+test('keepRaw:false preserves a restore until a global refresh replaces it from source logs', async () => {
+  await withHome(async (dir, m) => {
+    const restored = path.join(dir, 'restore.csv');
+    fs.writeFileSync(restored, 'timestamp,date,provider,model,source,session_id,input_tokens\n'
+      + '2026-08-01T10:00:00Z,2026-08-01,anthropic,claude-opus-5,testsrc,restored,50\n');
+    const config = { store: { keepRaw: false } };
+    assert.equal(m.restore.restoreFromCsv(restored, { config }).records, 1);
+    const file = path.join(dir, 'src.jsonl');
+    fs.writeFileSync(file, JSON.stringify({ ts: '2026-08-01T10:00:00Z', in: 70, out: 5, s: 'live', id: 'r1' }) + '\n');
+    const p = makeProvider(m.registry.createProvider, file);
+    const patched = { ...p, ingestFile: (ref, c, emit) => p.ingestFile({ ...ref, _readLines: m.jsonl }, c, emit) };
+    const options = { registry: [patched], config };
+
+    const before = new m.store.Store();
+    await assert.rejects(m.ingest.refresh(options), /raw records are disabled/);
+    assert.deepEqual(new m.store.Store().state, before.state);
+    assert.equal(new m.store.Store().sessionList()[0].total, 50);
+
+    await m.ingest.refresh({ ...options, full: true });
+    const after = new m.store.Store();
+    assert.deepEqual(after.sessionList().map((s) => [s.id, s.total]), [['live', 75]]);
+    assert.deepEqual(after.listShards(), []);
+    assert.equal((await m.ingest.refresh(options)).newRecords, 0);
   });
 });
 

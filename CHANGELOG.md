@@ -3,6 +3,19 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.4.4
+
+### Fixed
+
+- Preserve unfinished Codex turn IDs across incremental refreshes before the
+  first usage record, preventing cumulative snapshots from being counted twice.
+- Keep session attribution isolated when a Codex transcript changes sessions;
+  do not charge a second session to the first session's PR.
+- Prevent aggregate-only maintenance or scoped refreshes from erasing historical
+  usage when raw records are disabled. A full rebuild requires complete original
+  logs and all sources enabled. Existing incorrect history is not automatically
+  repaired; preserve backups before replaying original logs.
+
 ## 1.4.3
 
 ### Fixed
