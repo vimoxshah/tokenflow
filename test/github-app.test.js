@@ -686,6 +686,28 @@ test('github-app: a repo cap the receipt is over turns the check red and still p
   });
 });
 
+test('github-app: a rewritten receipt note cannot judge a different PR head', async () => {
+  const stale = receipt({ headSha: OTHER_SHA });
+  const noteEntries = [{ path: HEAD_SHA, blobSha: 'blob-head', content: JSON.stringify(stale) }];
+  await withMock({ noteEntries, policyYaml: 'receipt:\n  maxCostUsd: 5\n' }, async (mock, state) => {
+    const out = await handleWebhook({
+      event: 'pull_request', deliveryId: 'stale-note', payload: prPayload(), app: app({ apiUrl: mock.url }),
+    });
+    assert.equal(out.outcome, 'neutral (invalid)');
+    assert.equal(state.checkRuns[0].conclusion, 'neutral');
+    assert.equal(state.comments.length, 0);
+  });
+});
+
+test('github-app: a matching abbreviated receipt head remains valid', async () => {
+  const short = receipt({ headSha: HEAD_SHA.slice(0, 7) });
+  const noteEntries = [{ path: HEAD_SHA, blobSha: 'blob-head', content: JSON.stringify(short) }];
+  await withMock({ noteEntries }, async (mock) => {
+    const out = await readReceiptNote({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, sha: HEAD_SHA.toUpperCase() });
+    assert.equal(out.reason, 'ok');
+  });
+});
+
 test('github-app: a v1 note is validated by its own schemaVersion, and its ticket reaches the comment', async () => {
   const v1 = receipt({
     schemaVersion: 1,
