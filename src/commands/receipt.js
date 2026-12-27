@@ -160,15 +160,6 @@ export function run(flags = {}) {
   const book = buildPriceBook(readJson(paths().pricing, {}));
   const from = typeof flags.from === 'string' ? flags.from : null;
   const to = typeof flags.to === 'string' ? flags.to : null;
-  const records = loadPrimaryRecords({ from, to });
-
-  if (flags.sessions) {
-    const caps = typeof flags.cap === 'string'
-      ? flags.cap.split(',').map(Number).filter((n) => n > 0)
-      : undefined;
-    const s = sessionStats(records, { book, caps });
-    return { text: renderSessionStats(s), json: s };
-  }
 
   // --repo: a path (has a separator or exists) or a bare repository name.
   let repoName = null;
@@ -183,6 +174,19 @@ export function run(flags = {}) {
     }
   }
 
+  // Scope the input so session summaries, branch receipts and totals agree.
+  const repoOf = makeRepoResolver();
+  let records = loadPrimaryRecords({ from, to });
+  if (repoName) records = records.filter((rec) => (repoOf(rec) || 'unknown') === repoName);
+
+  if (flags.sessions) {
+    const caps = typeof flags.cap === 'string'
+      ? flags.cap.split(',').map(Number).filter((n) => n > 0)
+      : undefined;
+    const s = sessionStats(records, { book, caps });
+    return { text: renderSessionStats(s), json: s };
+  }
+
   let prs = [];
   if (typeof flags.prs === 'string') {
     prs = JSON.parse(fs.readFileSync(expandHome(flags.prs), 'utf8'));
@@ -194,18 +198,16 @@ export function run(flags = {}) {
     }
     prs = fetchMergedPrs(repoPath, { limit: Number(flags.limit) || 200 });
   }
-  if (repoName) for (const p of prs) p.repo = repoName;
 
   const automated = typeof flags.automated === 'string' ? new RegExp(flags.automated) : null;
   const result = buildReceipts(records, {
     book,
     prs,
-    repoOf: makeRepoResolver(),
+    repoOf,
     minTurns: Number(flags['min-turns']) || 1,
     automated,
     tickets: cfg.tickets || {},
   });
-  if (repoName) result.repos = result.repos.filter((R) => R.repo === repoName);
 
   if (flags.csv) {
     return { text: renderReceiptsCsv(result), json: result };
