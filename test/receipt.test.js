@@ -354,6 +354,45 @@ test('receipt --branch --json: the portable receipt.v1 document, with the ticket
   }
 });
 
+test('receipt CLI scopes totals and imported PRs to the selected repository', () => {
+  withHome((home) => {
+    const store = new Store();
+    const day = '2026-08-01';
+    const add = (id, repository, git_branch, estimated_cost) => {
+      store.writer(day).write(encodeRecord(rec({
+        date: day, id, request_id: id, repository, git_branch, estimated_cost,
+      })));
+    };
+    add('a1', 'alpha', 'feat/x', 6);
+    add('a2', 'alpha', null, 2);
+    add('b1', 'beta', 'feat/x', 900);
+    add('b2', 'beta', 'other', 92);
+    store.closeWriters();
+
+    const file = path.join(home, 'prs.json');
+    fs.writeFileSync(file, JSON.stringify([
+      { repo: 'alpha', headRefName: 'feat/x', number: 11, mergedAt: '2026-08-02T00:00:00Z' },
+      { repo: 'beta', headRefName: 'feat/x', number: 22, mergedAt: '2026-08-03T00:00:00Z' },
+    ]));
+    const cli = fileURLToPath(new URL('../bin/tokenflow.js', import.meta.url));
+    const invoke = (...args) => execFileSync(process.execPath,
+      [cli, 'receipt', '--prs', file, ...args], { encoding: 'utf8' });
+    const all = JSON.parse(invoke('--json'));
+    assert.equal(all.totals.cost, 1000);
+    const scoped = JSON.parse(invoke('--repo', 'alpha', '--json'));
+    assert.equal(JSON.parse(invoke('--repo', 'alpha', '--sessions', '--json')).totalCost, 8);
+    assert.deepEqual(scoped.totals, {
+      cost: 8, attributedCost: 6, unattributedCost: 2, attributedShare: 0.75, branches: 1, records: 2,
+    });
+    assert.deepEqual(scoped.repos, all.repos.filter((r) => r.repo === 'alpha'));
+    assert.equal(scoped.repos[0].branches[0].pr.number, 11);
+    assert.match(invoke('--repo', 'alpha'), /Total \$8(?:\.00)? · attributed/);
+    const absent = JSON.parse(invoke('--repo', 'absent', '--json'));
+    assert.equal(absent.totals.records, 0);
+    assert.equal(absent.totals.cost, null);
+  });
+});
+
 test('receipt CLI separates turns after the exact GitHub merge instant and missing branches', () => {
   withHome((home) => {
     const day = '2026-08-21';

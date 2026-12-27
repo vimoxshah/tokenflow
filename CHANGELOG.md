@@ -3,6 +3,15 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.4.5
+
+### Fixed
+
+- Scope branch receipt and session totals to the repository selected with
+  `receipt --repo`, instead of reporting spend from unrelated repositories.
+- Preserve repository labels in imported pull request lists to prevent matching
+  a branch to a pull request from the wrong repository.
+
 ## 1.4.4
 
 ### Fixed
