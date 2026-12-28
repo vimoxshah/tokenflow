@@ -18,6 +18,13 @@ test('native status presentation ages live data and does not infer enforcement o
     fs.writeFileSync(main, `
 import Foundation
 
+precondition(StatusPresentation.lifetimeTitle(nil, demo: false, stale: false) == "TF —")
+precondition(StatusPresentation.lifetimeTitle(0, demo: false, stale: false) == "0 total")
+precondition(StatusPresentation.lifetimeTitle(243_000_000_000, demo: false, stale: false) == "243B total")
+precondition(StatusPresentation.lifetimeTitle(243_372_000_000, demo: false, stale: false) == "243.37B total")
+precondition(StatusPresentation.lifetimeTitle(2_500_000_000_000, demo: true, stale: true) == "Demo 2.5T total · stale")
+precondition(compactTokens(243_372_000_000) == "243B")
+
 let stamp = "2026-01-01T00:00:00.000Z"
 let refresh = parseISO(stamp)!
 let exact = StatusPresentation.freshness(lastRefresh: stamp, staleAfterMs: nil, at: refresh.addingTimeInterval(600))

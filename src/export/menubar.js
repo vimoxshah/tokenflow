@@ -54,6 +54,11 @@ export function renderXbar(status, opt = {}) {
   const m = status.usage?.monthToDate || {};
   lines.push(`Week: ${compactTokens(w.tokens?.total ?? 0)}${costSuffix(w)}`);
   lines.push(`Month: ${compactTokens(m.tokens?.total ?? 0)}${costSuffix(m)}`);
+  const all = status.usage?.allTime;
+  if (all?.tokens?.total != null) {
+    const since = all.from ? ` since ${all.from}` : '';
+    lines.push(`Lifetime${status.demo ? ' (demo)' : ''}: ${all.tokens.total.toLocaleString('en-US')} tokens recorded${since}`);
+  }
   if (u.sessions != null) lines.push(`Sessions today: ${u.sessions}`);
 
   // ---- by source / by model -------------------------------------------------

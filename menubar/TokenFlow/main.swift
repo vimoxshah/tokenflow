@@ -26,6 +26,9 @@ import ServiceManagement
 struct TFStatus: Decodable {
     struct Tokens: Decodable { var total: Double? }
     struct UsageSlice: Decodable {
+        var from: String?
+        var to: String?
+        var includeOverlay: Bool?
         var tokens: Tokens?
         var requests: Double?
         var cost: Double?
@@ -389,28 +392,6 @@ func watcherLockIsLive() -> Bool {
 
 // ============================================================ formatting ====
 
-private func compactTokens(_ n: Double?) -> String {
-    guard let n, n.isFinite else { return "—" }
-    let sign = n < 0 ? "-" : ""
-    let v = abs(n)
-    func q(_ divisor: Double, _ suffix: String) -> String {
-        let x = v / divisor
-        let digits = x >= 100 ? 0 : (x >= 10 ? 1 : 2)
-        var s = String(format: "%.\(digits)f", x)
-        if s.contains(".") {
-            while s.hasSuffix("0") { s.removeLast() }
-            if s.hasSuffix(".") { s.removeLast() }
-        }
-        return sign + s + suffix
-    }
-    if v >= 1e12 { return q(1e12, "T") }
-    if v >= 1e9 { return q(1e9, "B") }
-    if v >= 1e6 { return q(1e6, "M") }
-    if v >= 1e3 { return q(1e3, "K") }
-    if v.rounded() == v { return sign + String(Int(v)) }
-    return sign + String(format: "%.1f", v)
-}
-
 private func money(_ n: Double?) -> String {
     guard let n, n.isFinite else { return "—" }
     let sign = n < 0 ? "-" : ""
@@ -667,6 +648,7 @@ struct AppActions {
     var raiseCostCap: () -> Void = {}
     /// Clear all five guard thresholds at once.
     var clearCaps: () -> Void = {}
+    var updateHeadline: () -> Void = {}
     /// Persist the shortcut and re-register it with Carbon.
     var setHotkey: (TFHotkey) -> Void = { _ in }
 }
@@ -702,6 +684,7 @@ struct AppActions {
         quit: { NSApp.terminate(nil) },
         raiseCostCap: { [weak self] in self?.raiseCostCapAction() },
         clearCaps: { [weak self] in self?.clearCapsAction() },
+        updateHeadline: { [weak self] in self?.renderTitle() },
         setHotkey: { [weak self] hk in self?.setHotkeyAction(hk) })
 
     // Appearance override, persisted in defaults. system → light → dark → …
@@ -1018,19 +1001,24 @@ struct AppActions {
 
     private var watcherRunning: Bool { model.watcherLive }
 
-    /// Adaptive headline: worst limit when configured, else today's cost when
-    /// priced, else today's tokens — mirroring `status --bar`.
+    /// Warnings take precedence over either headline preference.
     private func headlineValue() -> (text: String, kind: String)? {
         guard let s = model.status, let today = s.usage?["today"],
               let tokens = today.tokens?.total, (s.health?.records ?? 0) > 0 else { return nil }
+        let lifetime = UserDefaults.standard.bool(forKey: StatusPresentation.lifetimeKey)
         if let worst = s.capacity?.summary?.worst, let pct = worst.pctUsed {
             switch worst.status {
             case "exceeded": return ("\(Int((pct * 100).rounded()))%", "exceeded")
             case "warn": return ("\(Int((pct * 100).rounded()))%", "warn")
             case "ok":
-                if pct >= 0.02 { return ("\(Int((pct * 100).rounded()))%", "ok") }
+                if !lifetime && pct >= 0.02 { return ("\(Int((pct * 100).rounded()))%", "ok") }
             default: break
             }
+        }
+        if lifetime {
+            let title = StatusPresentation.lifetimeTitle(s.usage?["allTime"]?.tokens?.total,
+                demo: s.demo == true, stale: s.currentFreshness(at: Date()).stale)
+            return (title, "tokens")
         }
         // Compact command-center form: "$1.42 | 1.82M tok" when priced,
         // tokens alone when today carries no cost signal.
@@ -1588,6 +1576,39 @@ private struct HeroCard: View {
             }
             HoverBarChart(days: days)
         }
+    }
+}
+
+private struct LifetimeCard: View {
+    let slice: TFStatus.UsageSlice?
+    let stale: Bool
+    let demo: Bool
+    @Environment(\.colorScheme) private var cs
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(demo ? "Demo lifetime tokens" : "Lifetime tokens").font(TF.labelFont)
+                Spacer()
+                if let count = StatusPresentation.usageValue(slice?.tokens?.total) {
+                    Text(count.formatted(.number.precision(.fractionLength(0))))
+                        .font(TF.figure()).textSelection(.enabled)
+                } else {
+                    Text("—").foregroundStyle(.secondary)
+                }
+            }
+            Text(detail).font(TF.microFont).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(TF.cardBG(cs)))
+    }
+
+    private var detail: String {
+        guard let slice else { return "Refresh to load recorded history." }
+        guard StatusPresentation.usageValue(slice.tokens?.total) != nil else { return "No token counts recorded." }
+        let range = [slice.from, slice.to].compactMap { $0 }.joined(separator: " – ")
+        let coverage = range.isEmpty ? "Recorded usage" : "Recorded " + range
+        return coverage + (slice.includeOverlay == true ? " · includes overlays" : "") + (stale ? " · stale" : "")
     }
 }
 
@@ -2259,6 +2280,8 @@ private struct SparkRow: View {
 /// as siblings in the outer, section-spaced stack, with a tighter row-spaced
 /// stack for the rows themselves.
 private struct PrefsRow: View {
+    @AppStorage(StatusPresentation.lifetimeKey) private var lifetime = false
+    let updateHeadline: () -> Void
     @Binding var density: String
     let hotkey: TFHotkey
     let setHotkey: (TFHotkey) -> Void
@@ -2269,6 +2292,19 @@ private struct PrefsRow: View {
             SectionHeader("Settings")
 
             VStack(alignment: .leading, spacing: d.rowGap) {
+                HStack(spacing: DesignTokens.space[3]) {
+                    Text("Menu bar").font(d.micro()).foregroundStyle(.secondary)
+                    Spacer(minLength: DesignTokens.space[2])
+                    Picker("Menu bar", selection: $lifetime) {
+                        Text("Today").tag(false)
+                        Text("Lifetime").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .onChange(of: lifetime) { _ in updateHeadline() }
+                }
+
                 HStack(spacing: DesignTokens.space[3]) {
                     Text("Density").font(d.micro()).foregroundStyle(.secondary)
                     Spacer(minLength: DesignTokens.space[2])
@@ -2569,6 +2605,7 @@ struct MenuContentView: View {
                 guardSection
 
                 SectionHeader("Windows & totals")
+                LifetimeCard(slice: s?.usage?["allTime"], stale: freshness?.stale ?? true, demo: s?.demo == true)
                 HStack(spacing: 8) {
                     StatCard(label: "Week", slice: s?.usage?["weekToDate"])
                     StatCard(label: "Month", slice: s?.usage?["monthToDate"])
@@ -2656,7 +2693,7 @@ struct MenuContentView: View {
                 Divider()
                 ActionsBar(refreshing: model.refreshing, live: watcherLive,
                            dashboardStarting: model.dashboardStarting, actions: actions)
-                PrefsRow(density: $densityPref, hotkey: hotkey,
+                PrefsRow(updateHeadline: actions.updateHeadline, density: $densityPref, hotkey: hotkey,
                          setHotkey: actions.setHotkey, d: d)
             } else {
                 GettingStarted(onSetup: actions.runSetup)

@@ -1581,7 +1581,7 @@ Then run \`tokenflow sync\` on each machine and \`tokenflow team\` here.`);
 }
 
 async function cmdMenubar() {
-  const mode = String(flags.mode || loadConfig().ui?.menubarMode || 'auto');
+  const mode = String(flags.mode || process.env.TOKENFLOW_MENUBAR_MODE || loadConfig().ui?.menubarMode || 'auto');
 
   // ---- the real thing: TokenFlow's own native menu bar app -----------------
   if (flags.app) {
@@ -1638,7 +1638,7 @@ async function cmdMenubar() {
   console.log(`
   ${C.b}Menu bar${C.r}
   usage: tokenflow menubar [--app | --render | --swiftbar | --xbar | --out <dir>]
-                           [--mode auto|tokens|cost|limit] [--login-item]
+                           [--mode auto|tokens|cost|limit|lifetime] [--login-item]
 
   ${C.b}macOS — native app (recommended)${C.r}
     --app           build TokenFlow.app with swiftc, install to ~/Applications

@@ -137,7 +137,7 @@ the dashboard shows, from the same analytics code. `--json` for scripting.
 | Flag | Effect |
 |---|---|
 | `--bar` | print only the one-line menu-bar summary (see `menubar`) |
-| `--mode <m>` | with `--bar`: `auto` (default) / `tokens` / `cost` / `limit` |
+| `--mode <m>` | with `--bar`: `auto` (default) / `tokens` / `cost` / `limit` / `lifetime` |
 | `--prefix <s>` | with `--bar`: leading label (default `TF`) |
 
 ---
@@ -546,6 +546,10 @@ per-provider breakdown, capacity meters with reset countdowns and ETAs, the
 forecast with confidence, high-severity anomaly alerts, freshness/watcher
 badges, and Refresh-now / Open-Dashboard / Start-Stop-watcher actions.
 
+In **Settings → Menu bar**, choose **Lifetime** for a headline like `243.37B total`.
+**Today** keeps the default behavior. Limit warnings take priority in either mode.
+The **Windows & totals** card shows the exact recorded token count and date range.
+
 Cross-platform text protocol for other bars:
 
 ```bash
@@ -553,7 +557,7 @@ tokenflow menubar --render            # print xbar/SwiftBar-format text
 tokenflow menubar --swiftbar          # install into ~/Library/Plugins
 tokenflow menubar --xbar              # install into xbar's plugin dir
 tokenflow menubar --out <dir>         # any compatible bar's plugin dir
-tokenflow menubar --mode <m>          # auto | tokens | cost | limit
+tokenflow menubar --mode <m>          # auto | tokens | cost | limit | lifetime
 ```
 
 Requires `swiftc` for `--app` (`xcode-select --install` provides it).
