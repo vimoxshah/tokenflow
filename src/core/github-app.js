@@ -337,6 +337,10 @@ export async function readReceiptNote({ apiUrl = DEFAULT_API_URL, token, owner, 
   }
   const { ok, errors } = validateReceipt(parsed);
   if (!ok) return { receipt: null, reason: 'invalid', errors };
+  // As in the Action, a copied note must still name this head (possibly abbreviated).
+  if (!sha.toLowerCase().startsWith(parsed.headSha)) {
+    return { receipt: null, reason: 'invalid', errors: ['headSha does not match the commit carrying the note'] };
+  }
   return { receipt: parsed, reason: 'ok' };
 }
 

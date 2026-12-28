@@ -126,6 +126,28 @@ test('readNoteForSha: reads back a real note, and returns null when there is non
 
 // -------------------------------------------------------------------------- run ---
 
+test('run: a rewritten receipt note must not charge an amended commit', async (t) => {
+  const { tmp, repo, sha } = makeRepo({ receiptOverrides: { schemaVersion: 1 } });
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writePolicyFile(repo, 'receipt:\n  maxCostUsd: 1\n');
+  const { fetchImpl, calls } = fakeFetch([]);
+  const judge = (head) => run({ env: baseEnv(makeEventFile(tmp, { sha: head })), fetchImpl, cwd: repo });
+  assert.equal((await judge(sha)).failJob, true, 'the original receipt exceeds the cap');
+  calls.length = 0;
+
+  fs.appendFileSync(path.join(repo, 'README.md'), 'changed\n');
+  git(['-c', 'notes.rewriteRef=refs/notes/tokenflow', 'commit', '--amend', '-qam', 'revised'], repo);
+  const revised = git(['rev-parse', 'HEAD'], repo);
+  assert.notEqual(revised, sha);
+  const copied = readNoteForSha({ sha: revised, notesRef: 'tokenflow', cwd: repo });
+  assert.equal(copied.headSha, sha, 'Git copied the old note verbatim');
+  const result = await judge(revised);
+  assert.equal(result.failJob, false);
+  assert.equal(result.costUsd, null);
+  assert.equal(result.posted, false);
+  assert.equal(calls.length, 0);
+});
+
 test('run: PATCHes the existing comment when one already carries the marker', async (t) => {
   const { tmp, repo, sha } = makeRepo({ withNote: true });
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
