@@ -360,8 +360,8 @@ per run.
 
 ### `ui.menubarMode`
 
-Default display mode for `tokenflow status --bar` and the menu-bar plugin:
-`auto` (most urgent signal), `tokens`, `cost`, or `limit`.
+Default display mode for the menu-bar plugin:
+`auto` (most urgent signal), `tokens`, `cost`, `limit`, or `lifetime`.
 
 ### `map.showMyLocation`
 

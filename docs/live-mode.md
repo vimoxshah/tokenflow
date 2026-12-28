@@ -156,6 +156,18 @@ tokenflow menubar --app --login-item
 | no limits, priced usage | `$4.83` |
 | unpriced day | today's tokens |
 
+Choose **Settings → Menu bar → Lifetime** to show recorded tokens instead of today's
+figures and healthy limits. Warnings and exceeded limits still take priority. The choice
+persists across launches. Use `tokenflow status --bar --mode lifetime` or
+`tokenflow menubar --swiftbar --mode lifetime` for the same compact count.
+
+**Windows & totals** shows the exact count. Each watcher refresh updates
+`usage.allTime` in `data/status.json` and `tokenflow usage --json`. Its `tokens.total`
+uses the dashboard's **All data** range (`from`, `to`) and configured `includeOverlay`
+setting. It counts recorded input, output, cache reads and cache writes. Missing history
+cannot be inferred, and rebuilding or deleting stored data can change the total. A
+missing count displays a dash. Refresh after upgrading from an older snapshot.
+
 **The dropdown contains everything — no browser hop required:**
 
 - header: live/watcher badge + data freshness ("live · data updated just now")
@@ -204,7 +216,7 @@ tokenflow menubar --swiftbar          # install for SwiftBar (~/Library/Plugins)
 tokenflow menubar --xbar              # xbar's plugin directory instead
 tokenflow menubar --out <dir>         # any compatible bar
 tokenflow menubar --render            # print the text protocol (debug)
-tokenflow menubar --mode cost         # auto | tokens | cost | limit
+tokenflow menubar --mode cost         # auto | tokens | cost | limit | lifetime
 ```
 
 The generated script shells to `tokenflow menubar --render` every couple of

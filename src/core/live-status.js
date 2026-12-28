@@ -70,6 +70,10 @@ export function buildLiveStatus(opt = {}) {
 
   const measuresFor = (from, to) =>
     finalize(sumRows(filterCube(ix, { from, to, includeOverlay }), ix));
+  // The dashboard's All data view spans the stored coverage. Its default
+  // excludes overlays, so only re-sum when the user explicitly includes them.
+  const all = includeOverlay ? measuresFor(v.range.from, v.range.to) : v.totals;
+  const reported = [all.naIn, all.naOut, all.naCr, all.naCw].some((missing) => missing < all.req);
   const todayM = measuresFor(today, today);
   const yesterday = addDays(today, -1);
   const yesterdayM = measuresFor(yesterday, yesterday);
@@ -248,6 +252,10 @@ export function buildLiveStatus(opt = {}) {
       yesterday: usageSlice(yesterdayM, { date: yesterday }),
       weekToDate: usageSlice(wtdM),
       monthToDate: usageSlice(mtdM),
+      allTime: {
+        tokens: { total: reported ? all.total : null },
+        from: v.range.from, to: v.range.to, includeOverlay,
+      },
     },
     providersToday,
     modelsToday,
@@ -590,6 +598,7 @@ export function currentStatus(opt = {}) {
  *   limit  — worst limit only (— when none configured)
  *   cost   — today's estimated cost (falls back through measured/tokens)
  *   tokens — today's total tokens
+ *   lifetime — recorded tokens across all data, unless a limit is urgent
  *
  * Alert glyphs travel with their state: ⚠ approaching, ✗ exceeded.
  *
@@ -600,20 +609,30 @@ export function barLine(status, mode = 'auto', prefix = 'TF') {
   const warnGlyph = (s) => (s === 'exceeded' ? '✗ ' : s === 'warn' ? '⚠ ' : '');
 
   const worst = status.capacity?.summary?.worst || null;
-  const showLimit = mode === 'limit' || ((mode === 'auto') && worst && worst.pctUsed !== null);
+  const urgent = worst?.status === 'warn' || worst?.status === 'exceeded';
+  const showLimit = mode === 'limit' || mode === 'auto' || (mode === 'lifetime' && urgent);
   if (mode === 'limit' && (!worst || worst.pctUsed === null)) {
     return { text: `${prefix} —`, tooltip: 'No limits configured' };
   }
-  if (showLimit && worst && worst.pctUsed !== null) {
+  if (showLimit && worst?.pctUsed != null) {
     const pctText = `${Math.round(worst.pctUsed * 100)}%`;
     const resetIn = countdown(worst.resetsInMs);
     parts.push(`${warnGlyph(worst.status)}${worst.label} ${pctText}${resetIn ? ` · ${resetIn}` : ''}`);
   }
 
+  if (mode === 'lifetime') {
+    if (!parts.length) {
+      const total = status.usage?.allTime?.tokens?.total;
+      if (!Number.isFinite(total)) return { text: `${prefix} —`, tooltip: 'No lifetime token count recorded yet' };
+      parts.push(`${status.demo ? 'Demo ' : ''}${compact(total, { digits: 2 })} total${status.freshness?.stale ? ' · stale' : ''}`);
+    }
+    return { text: `${prefix} ${parts[0]}`, tooltip: tooltipFor(status) };
+  }
+
   const t = status.usage?.today;
   if (!t) return { text: `${prefix} —`, tooltip: 'No data yet' };
 
-  if (mode === 'cost' || (mode === 'auto' && !showLimit)) {
+  if (mode === 'cost' || (mode === 'auto' && !parts.length)) {
     const c = t.cost ?? t.costMeasured;
     if (c !== null && c !== undefined) parts.push(money(c));
   }
@@ -645,6 +664,10 @@ function tooltipFor(status) {
   if (c != null) bits.push(money(c));
   if (status.usage?.weekToDate?.tokens?.total != null) {
     bits.push(`Week ${compactTokens(status.usage.weekToDate.tokens.total)}`);
+  }
+  const all = status.usage?.allTime;
+  if (all?.tokens?.total != null) {
+    bits.push(`Recorded ${all.tokens.total.toLocaleString('en-US')} tokens${all.from ? ' since ' + all.from : ''}`);
   }
   const f = status.freshness;
   if (f?.stale) bits.push(`data stale (${countdown(f.ageMs) ?? 'unknown'} old)`);
