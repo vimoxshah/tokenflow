@@ -3,6 +3,22 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.4.6
+
+### Added
+
+- Display recorded lifetime tokens and date coverage in the macOS popover.
+  Choose Today or Lifetime for the menu-bar headline; urgent capacity
+  warnings remain visible. The CLI and SwiftBar/xbar also support lifetime
+  mode. Counts reflect available recorded history, not a vendor lifetime
+  billing total.
+
+### Fixed
+
+- Validate that a PR receipt belongs to the current Git head before using
+  its cost or posting a receipt comment. A stale copied note after an amend
+  cannot be treated as evidence for the new head.
+
 ## 1.4.5
 
 ### Fixed
