@@ -264,6 +264,12 @@ export async function run(opt = {}) {
     return NO_RECEIPT;
   }
 
+  // Git can copy a note verbatim on amend or rebase. Both schemas allow abbreviated SHAs.
+  if (!sha.toLowerCase().startsWith(receipt.headSha)) {
+    console.log(`tokenflow-receipt: note on ${sha} names a different commit; not posting`);
+    return NO_RECEIPT;
+  }
+
   const policyCaps = readPolicyCaps({ cwd, policyFile });
   const caps = {
     maxCostUsd: positiveNumber(maxUsdInput) !== null ? positiveNumber(maxUsdInput) : policyCaps.maxCostUsd,
