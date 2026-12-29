@@ -3,6 +3,21 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- Budget verdicts no longer treat missing or partial price coverage as `$0` /
+  safe / "within budget". Scoped and monthly CLI budgets, the GitHub Action,
+  the GitHub App check, and `tokenflow_budget` keep approaching / warn / over
+  when the priced data already justifies those states, and otherwise report
+  `unknown` or "not fully evaluated" when some usage is unpriced. Activity-only
+  records are excluded from monthly price coverage. Estimated coverage
+  counts only requests that contributed to estimated spend, so measured-only
+  cost cannot make a month look fully priced.
+- Budget alerts no longer re-fire later in the same month after the state
+  drops back to safe or unknown.
+
 ## 1.4.5
 
 ### Fixed

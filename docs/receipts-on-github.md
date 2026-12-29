@@ -86,7 +86,9 @@ read relative to the checkout, so it must be `git checkout`ed before this action
 (the usual `actions/checkout@v4` step above already does that).
 
 A cap is exceeded only when the measured value is strictly greater than it; equal to the cap
-counts as within budget. `costPer100Lines` is `null` on every receipt the pre-push hook writes,
+counts as within budget when every turn on the receipt was priced. Partial price coverage is
+not a pass: the Action reports `Budget cap not fully evaluated`, and the App check is
+`neutral`. `costPer100Lines` is `null` on every receipt the pre-push hook writes,
 because it is only populated by `tokenflow receipt --gh` once a pull request exists to scale
 against, so a `max-usd-per-100-lines` cap on a hook-written receipt reports "not evaluated",
 not a false pass or fail.

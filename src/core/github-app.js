@@ -500,25 +500,51 @@ const money = (v) => usd(v, 'not priced');
  *
  * The verdict matches `judgeBudget()` in `action/index.js` in outcome, so the
  * App and the Action never disagree about the same committed cap: a cap only
- * ever fires on a number the receipt actually carries, and a cap with no
+ * ever fires on a number the receipt actually carries, a cap with no
  * matching measurement is reported as "not evaluated" rather than guessed as
- * a pass or a failure. (The two null tests are written differently — this one
- * also rejects a non-finite number — but `validateReceiptV0` refuses a NaN
- * cost, so no receipt can reach here and be judged differently.)
+ * a pass or a failure, and partial price coverage is not a pass. (The two
+ * null tests are written differently — this one also rejects a non-finite
+ * number — but `validateReceiptV0` refuses a NaN cost, so no receipt can
+ * reach here and be judged differently.)
  * @param {{receipt:object, cap:{maxCostUsd:number|null, maxCostPer100Lines:number|null}}} opt
- * @returns {{conclusion:'success'|'failure', output:{title:string, summary:string}, breaches:string[], details:string[]}}
+ * @returns {{conclusion:'success'|'failure'|'neutral', output:{title:string, summary:string}, breaches:string[], details:string[]}}
  */
 export function evaluateCap({ receipt, cap }) {
   const breaches = [];
   const details = [];
   const cost = typeof receipt.costUsd === 'number' && Number.isFinite(receipt.costUsd) ? receipt.costUsd : null;
   const per100 = typeof receipt.costPer100Lines === 'number' && Number.isFinite(receipt.costPer100Lines) ? receipt.costPer100Lines : null;
+  const coverage = typeof receipt.coverage === 'number' && Number.isFinite(receipt.coverage) ? receipt.coverage : null;
+  const incomplete = coverage === null ? cost !== null : coverage < 1;
+  const coveragePct = coverage === null ? null : (() => {
+    const pct = coverage * 100;
+    const rounded = Math.round(pct);
+    if (coverage < 1 && rounded >= 100) {
+      let digits = 1;
+      let label = pct.toFixed(digits);
+      while (Number(label) >= 100 && digits < 4) {
+        digits += 1;
+        label = pct.toFixed(digits);
+      }
+      return label;
+    }
+    return String(rounded);
+  })();
+  const pricedOnly = incomplete
+    ? (coveragePct === null ? ' on priced turns only (coverage unknown)' : ` on priced turns only (${coveragePct}% priced)`)
+    : '';
+  let anyIncomplete = false;
+  let priceNotEvaluated = false;
 
   if (cap.maxCostUsd !== null) {
     if (cost === null) {
+      priceNotEvaluated = true;
       details.push(`The ${money(cap.maxCostUsd)} \`receipt.maxCostUsd\` cap was not evaluated: this receipt has no priced turns.`);
     } else if (cost > cap.maxCostUsd) {
       breaches.push(`${money(cost)} is over the ${money(cap.maxCostUsd)} \`receipt.maxCostUsd\` cap in \`${POLICY_PATH}\`.`);
+    } else if (incomplete) {
+      anyIncomplete = true;
+      details.push(`${money(cost)} is within the ${money(cap.maxCostUsd)} \`receipt.maxCostUsd\` cap${pricedOnly}.`);
     } else {
       details.push(`${money(cost)} is within the ${money(cap.maxCostUsd)} \`receipt.maxCostUsd\` cap.`);
     }
@@ -528,6 +554,9 @@ export function evaluateCap({ receipt, cap }) {
       details.push(`The ${money(cap.maxCostPer100Lines)} \`receipt.maxCostPer100Lines\` cap was not evaluated: this receipt has no changed-line cost.`);
     } else if (per100 > cap.maxCostPer100Lines) {
       breaches.push(`${money(per100)} per 100 lines is over the ${money(cap.maxCostPer100Lines)} \`receipt.maxCostPer100Lines\` cap in \`${POLICY_PATH}\`.`);
+    } else if (incomplete) {
+      anyIncomplete = true;
+      details.push(`${money(per100)} per 100 lines is within the ${money(cap.maxCostPer100Lines)} \`receipt.maxCostPer100Lines\` cap${pricedOnly}.`);
     } else {
       details.push(`${money(per100)} per 100 lines is within the ${money(cap.maxCostPer100Lines)} \`receipt.maxCostPer100Lines\` cap.`);
     }
@@ -535,13 +564,24 @@ export function evaluateCap({ receipt, cap }) {
 
   const spend = cost === null ? 'No priced spend' : `Estimated ${money(cost)}`;
   const lines = [`${spend} on \`${receipt.branch}\`, over ${receipt.sessions} session(s) and ${receipt.turns} turn(s).`];
+  if (incomplete) {
+    lines.push(coveragePct === null
+      ? 'Price coverage is unknown; unpriced turns are excluded from the estimate.'
+      : `Price coverage is ${coveragePct}% of turns; unpriced turns are excluded from the estimate.`);
+  }
   if (per100 !== null) lines.push(`That is ${money(per100)} per 100 changed lines.`);
   if (breaches.length || details.length) lines.push('', ...breaches, ...details);
   lines.push('', 'Estimated locally from session logs against a local price table. Never measured billing, and no prompt or code content was read.');
 
-  const headline = cost === null ? 'Receipt attached, no priced turns' : `${money(cost)} estimated`;
+  const headline = cost === null ? 'Receipt attached, no priced turns'
+    : incomplete && !breaches.length ? `${money(cost)} estimated on priced turns only`
+      : `${money(cost)} estimated`;
+  // Partial or missing price coverage is not a pass. The check is neutral
+  // rather than a failure: the Action likewise reports the gap without
+  // failing the job unless the priced sum is already over the cap.
+  const conclusion = breaches.length ? 'failure' : (anyIncomplete || priceNotEvaluated) ? 'neutral' : 'success';
   return {
-    conclusion: breaches.length ? 'failure' : 'success',
+    conclusion,
     output: {
       title: breaches.length ? `Over this repository's cap: ${money(cost)}` : headline,
       summary: lines.join('\n'),

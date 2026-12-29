@@ -81,5 +81,12 @@ budgets:
   data yet, the row says so plainly (`no team data`) rather than reporting a
   number nobody synced.
 
-Each row reports `spentUsd`, `monthlyUsd`, `share`, and a state: `ok`, `warn`
-(at or above `warnAt`), or `over` (at or above the cap).
+Each row reports `spentUsd`, `monthlyUsd`, `share`, price coverage, and a
+state: `ok`, `warn` (at or above `warnAt`), `over` (at or above the cap), or
+`unknown`. Missing price coverage is not `$0`: turns with no configured price
+leave `spentUsd` as the priced sum only. If that sum is still under `warnAt`,
+the state is `unknown` rather than `ok`. If the priced sum already reaches
+`warnAt` or the cap, the row stays `warn` or `over`, because missing cost can
+only add. Team rows use the shared sync rollup, which carries estimated cost
+and request counts but not unpriced turns, so a team verdict cannot see
+coverage gaps that never made it into `estCostUsd`.

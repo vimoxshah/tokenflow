@@ -1354,6 +1354,23 @@ async function cmdSchedule() {
   console.log(sched.install({ when: flags.at }));
 }
 
+/** Coverage percent that never rounds an incomplete share up to 100. */
+function formatCoveragePct(coverage) {
+  if (coverage == null || !Number.isFinite(coverage)) return 'n/a';
+  const pctValue = coverage * 100;
+  const rounded = Math.round(pctValue);
+  if (coverage < 1 && rounded >= 100) {
+    let digits = 1;
+    let label = pctValue.toFixed(digits);
+    while (Number(label) >= 100 && digits < 4) {
+      digits += 1;
+      label = pctValue.toFixed(digits);
+    }
+    return `${label}%`;
+  }
+  return `${rounded}%`;
+}
+
 /** `tokenflow budget` — monthly budget status + forecast alerts with dedup. */
 async function cmdBudget() {
   const cfg = loadConfig();
@@ -1384,7 +1401,7 @@ async function cmdBudget() {
   const { currentStatus } = await import('../src/core/live-status.js');
   const { computeBudgetState, shouldAlert } = await import('../src/core/budget.js');
   const { notify } = await import('../src/core/notify.js');
-  const { status } = currentStatus();
+  const { status } = currentStatus({ requireCoverage: true });
   const today = new Date().toISOString().slice(0, 10);
 
   const st = computeBudgetState(status, { monthly: budget.monthly, warnAtPct: budget.warnAtPct }, today);
@@ -1403,6 +1420,11 @@ async function cmdBudget() {
   console.log(`  Monthly cap:      $${budget.monthly.toLocaleString('en-US')} (warn at ${budget.warnAtPct ?? 80}%)`);
   if (st.spent != null) console.log(`  Spent (est. MTD): $${st.spent.toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
   if (st.projected != null) console.log(`  Projected EOM:    $${st.projected.toLocaleString('en-US', { maximumFractionDigits: 2 })}  ${C.dim}(projection)${C.r}`);
+  if (st.unpricedRequests > 0) {
+    const cov = formatCoveragePct(st.priceCoverage);
+    const measured = st.costMeasured != null ? `; measured cost ${usd(st.costMeasured)} is separate` : '';
+    console.log(`  Price coverage:   ${cov}  ${C.dim}(${st.unpricedRequests} request(s) not included in estimated spend${measured})${C.r}`);
+  }
 
   const color = st.state === 'safe' ? C.g : st.state === 'unknown' ? C.dim : C.red;
   console.log(`\n  State: ${color}${st.state.toUpperCase()}${C.r}`);
