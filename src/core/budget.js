@@ -79,7 +79,7 @@ export function computeBudgetState(status, budget, today) {
     return {
       state: 'unknown', monthKey, spent: null, budget: budget.monthly,
       ...coverage, costMeasured: measured,
-      reason: 'no priced usage yet this month',
+      reason: unpricedSpendReason(coverage, measured),
     };
   }
 
@@ -192,6 +192,26 @@ function projectFromPace(status, today) {
 }
 
 function fmt(n) { return `$${(Math.round(n * 100) / 100).toLocaleString('en-US')}`; }
+
+/**
+ * Why estimated month-to-date spend is unknown. Measured cost is a separate
+ * figure: a month whose only spend is measured is not "no priced usage yet".
+ * @param {{unpricedRequests?:number}} coverage
+ * @param {number|null} measured
+ */
+function unpricedSpendReason(coverage, measured) {
+  const unpriced = coverage.unpricedRequests > 0 ? coverage.unpricedRequests : 0;
+  if (measured != null && unpriced > 0) {
+    return `${unpriced} request(s) this month are not included in estimated spend. Measured cost ${fmt(measured)} is separate and is not estimated spend.`;
+  }
+  if (measured != null) {
+    return `estimated spend is unknown this month. Measured cost ${fmt(measured)} is separate and is not estimated spend.`;
+  }
+  if (unpriced > 0) {
+    return `${unpriced} request(s) this month are not included in estimated spend, so estimated spend is unknown.`;
+  }
+  return 'no priced usage yet this month';
+}
 
 const ALERT_RANK = { safe: 0, unknown: 0, approaching: 1, over_budget_projected: 2, over_budget_actual: 3 };
 
