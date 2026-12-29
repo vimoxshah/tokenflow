@@ -336,11 +336,18 @@ export async function refresh(opt = {}) {
   store.saveActivity();
   // Budget verdicts read this: a source that failed is not evidence of $0
   // spend. `not-detected` is left out: an adapter with nothing to read is
-  // normally absent, and treating that as an error would mark every empty
-  // store unknown.
-  store.state.lastRefreshErrors = report.providers
+  // normally absent. A scoped refresh updates only the providers it ran, so
+  // errors from adapters that were not in this pass stay on the list.
+  const refreshed = new Set(report.providers.map((p) => p.id));
+  const kept = (Array.isArray(store.state.lastRefreshErrors) ? store.state.lastRefreshErrors : [])
+    .filter((e) => e && e.id && !refreshed.has(e.id));
+  const now = report.providers
     .filter((p) => p.status === 'error' || p.status === 'detect-error' || p.status === 'partial')
-    .map((p) => ({ id: p.id, status: p.status }));
+    .map((p) => {
+      const adapter = all.find((x) => x.id === p.id);
+      return { id: p.id, status: p.status, measurement: adapter?.measurement || null };
+    });
+  store.state.lastRefreshErrors = [...kept, ...now];
   store.saveState();
 
   report.finishedAt = new Date().toISOString();

@@ -66,6 +66,17 @@ test('budget honesty: priced spend already over the cap stays over with unpriced
   assert.equal(s.state, 'over_budget_actual');
 });
 
+test('budget honesty: partial coverage still warns when the priced projection already approaches', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 100, requests: 20, pricedRequests: 10, unpricedRequests: 10, priceCoverage: 0.5 } },
+    forecast: { monthEndCost: 170 },
+    velocity: {},
+  }, { monthly: 200, warnAtPct: 80 }, '2026-08-24');
+  assert.equal(s.state, 'approaching');
+  assert.equal(s.unpricedRequests, 10);
+  assert.match(s.message, /incomplete/);
+});
+
 test('budget honesty: fully priced under cap stays safe', () => {
   const s = computeBudgetState({
     usage: { monthToDate: { cost: 100, requests: 10, pricedRequests: 10 } },
@@ -123,6 +134,55 @@ test('budget dedup: dropping to safe or unknown does not re-fire approaching lat
     assert.equal(m.shouldAlert(approaching).fire, false, 'approaching must not re-fire after an unknown day');
     fs.rmSync(tmp, { recursive: true, force: true });
   });
+});
+
+test('budget coverage: activity-only records do not make a fully priced month unknown', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-activity-'));
+  const prev = process.env.TOKENFLOW_HOME;
+  process.env.TOKENFLOW_HOME = tmp;
+  try {
+    const { encodeRecord } = await import('../src/core/store.js');
+    const { buildLiveStatus } = await import('../src/core/live-status.js');
+    const day = new Date().toISOString().slice(0, 10);
+    const shardDir = path.join(tmp, 'data', 'records');
+    fs.mkdirSync(shardDir, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'data', 'state.json'), JSON.stringify({
+      version: 4, sources: {}, lastRefresh: `${day}T12:00:00.000Z`, lastRefreshDurationMs: 0, stale: [], counters: { records: 2, malformed: 0 },
+    }));
+    const primary = encodeRecord({
+      timestamp: `${day}T10:00:00.000Z`, date: day, hour: 10, dow: 4,
+      provider: 'anthropic', model: 'claude-opus-5', model_family: 'claude-opus-5',
+      input_tokens: 1000, output_tokens: 100, estimated_cost: 10, cost_basis: 'estimated',
+      measurement: 'primary', source: 'anthropic', session_id: 's1', repository: 'demo-repo',
+    });
+    const activity = encodeRecord({
+      timestamp: `${day}T11:00:00.000Z`, date: day, hour: 11, dow: 4,
+      provider: 'git', model: null, client: 'git', category: 'commit',
+      measurement: 'activity', source: 'git', repository: 'demo-repo',
+    });
+    fs.writeFileSync(path.join(shardDir, `${day.slice(0, 7)}.jsonl`), `${JSON.stringify(primary)}\n${JSON.stringify(activity)}\n`);
+    const { Store, decodeRecord } = await import('../src/core/store.js');
+    const store = new Store();
+    store.resetCube();
+    store.scanRecords((o) => store.addToCube(decodeRecord(o)));
+    store.saveCube({ tz: 'UTC' });
+    store.saveState();
+
+    const status = buildLiveStatus({ nowMs: Date.parse(`${day}T18:00:00.000Z`) });
+    assert.equal(status.usage.monthToDate.pricedRequests, 1);
+    assert.equal(status.usage.monthToDate.unpricedRequests, 0);
+    assert.equal(status.usage.monthToDate.priceCoverage, 1);
+
+    const st = computeBudgetState(status, { monthly: 200 }, day);
+    assert.equal(st.unpricedRequests, 0);
+    assert.doesNotMatch(String(st.reason || ''), /no configured price/);
+    const over = computeBudgetState(status, { monthly: 5 }, day);
+    assert.equal(over.state, 'over_budget_actual');
+  } finally {
+    if (prev === undefined) delete process.env.TOKENFLOW_HOME;
+    else process.env.TOKENFLOW_HOME = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 // ------------------------------------------------------------------ sync ---

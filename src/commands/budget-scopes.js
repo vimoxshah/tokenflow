@@ -110,10 +110,23 @@ function unknownRow(b, note) {
   return row(b, { spentUsd: null, note, unpricedTurns: 0, turns: 0, pricedTurns: 0 });
 }
 
+const ACTIVITY_SOURCES = new Set(['git', 'cursor', 'cline']);
+
+function usageRefreshErrors(store) {
+  const errors = store?.state?.lastRefreshErrors;
+  if (!Array.isArray(errors) || !errors.length) return [];
+  return errors.filter((e) => {
+    if (!e) return false;
+    if (e.measurement === 'activity') return false;
+    if (!e.measurement && ACTIVITY_SOURCES.has(e.id)) return false;
+    return true;
+  });
+}
+
 function refreshIncomplete(store) {
   if (!store?.state?.lastRefresh) return 'store has not been refreshed';
-  const errors = store.state.lastRefreshErrors;
-  if (Array.isArray(errors) && errors.length) {
+  const errors = usageRefreshErrors(store);
+  if (errors.length) {
     const ids = errors.map((e) => e.id || e.status).filter(Boolean).join(', ');
     return ids ? `last refresh recorded source errors (${ids})` : 'last refresh recorded source errors';
   }
@@ -133,9 +146,7 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
 
   const st = store || new Store();
   const incomplete = refreshIncomplete(st);
-  if (!st.state?.lastRefresh) {
-    return valid.map((b) => unknownRow(b, incomplete));
-  }
+  const neverRefreshed = !st.state?.lastRefresh;
 
   const { from, to } = monthWindow(now);
   const pricing = readJson(paths().pricing, {});
@@ -163,6 +174,10 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
 
   const rows = [];
   for (const b of valid) {
+    if (neverRefreshed && (b.scope === 'total' || b.scope === 'repo')) {
+      rows.push(unknownRow(b, incomplete));
+      continue;
+    }
     if (b.scope === 'total') {
       const spentUsd = spentFromCoverage(scoped.totals.cost, totalCov);
       const evaluated = row(b, {
@@ -203,8 +218,9 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
         continue;
       }
       const spentUsd = typeof team.totals.estCostUsd === 'number' ? team.totals.estCostUsd : null;
-      const evaluated = row(b, { spentUsd, note: spentUsd == null ? 'no team data' : null });
-      rows.push(applyIncompleteRefresh(evaluated, incomplete, b.monthlyUsd));
+      // Team rollups carry estimated cost only, not unpriced request counts,
+      // and they do not depend on this machine's local refresh.
+      rows.push(row(b, { spentUsd, note: spentUsd == null ? 'no team data' : null }));
     }
   }
   return rows;

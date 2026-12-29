@@ -515,12 +515,21 @@ export function evaluateCap({ receipt, cap }) {
   const cost = typeof receipt.costUsd === 'number' && Number.isFinite(receipt.costUsd) ? receipt.costUsd : null;
   const per100 = typeof receipt.costPer100Lines === 'number' && Number.isFinite(receipt.costPer100Lines) ? receipt.costPer100Lines : null;
   const coverage = typeof receipt.coverage === 'number' && Number.isFinite(receipt.coverage) ? receipt.coverage : null;
-  const incomplete = coverage !== null && coverage < 1;
-  const pricedOnly = incomplete ? ` on priced turns only (${Math.round(coverage * 100)}% priced)` : '';
+  const incomplete = coverage === null ? cost !== null : coverage < 1;
+  const coveragePct = coverage === null ? null : (() => {
+    const pct = coverage * 100;
+    const rounded = Math.round(pct);
+    return rounded >= 100 && coverage < 1 ? pct.toFixed(1) : String(rounded);
+  })();
+  const pricedOnly = incomplete
+    ? (coveragePct === null ? ' on priced turns only (coverage unknown)' : ` on priced turns only (${coveragePct}% priced)`)
+    : '';
   let anyIncomplete = false;
+  let priceNotEvaluated = false;
 
   if (cap.maxCostUsd !== null) {
     if (cost === null) {
+      priceNotEvaluated = true;
       details.push(`The ${money(cap.maxCostUsd)} \`receipt.maxCostUsd\` cap was not evaluated: this receipt has no priced turns.`);
     } else if (cost > cap.maxCostUsd) {
       breaches.push(`${money(cost)} is over the ${money(cap.maxCostUsd)} \`receipt.maxCostUsd\` cap in \`${POLICY_PATH}\`.`);
@@ -546,7 +555,11 @@ export function evaluateCap({ receipt, cap }) {
 
   const spend = cost === null ? 'No priced spend' : `Estimated ${money(cost)}`;
   const lines = [`${spend} on \`${receipt.branch}\`, over ${receipt.sessions} session(s) and ${receipt.turns} turn(s).`];
-  if (incomplete) lines.push(`Price coverage is ${Math.round(coverage * 100)}% of turns; unpriced turns are excluded from the estimate.`);
+  if (incomplete) {
+    lines.push(coveragePct === null
+      ? 'Price coverage is unknown; unpriced turns are excluded from the estimate.'
+      : `Price coverage is ${coveragePct}% of turns; unpriced turns are excluded from the estimate.`);
+  }
   if (per100 !== null) lines.push(`That is ${money(per100)} per 100 changed lines.`);
   if (breaches.length || details.length) lines.push('', ...breaches, ...details);
   lines.push('', 'Estimated locally from session logs against a local price table. Never measured billing, and no prompt or code content was read.');
@@ -554,7 +567,10 @@ export function evaluateCap({ receipt, cap }) {
   const headline = cost === null ? 'Receipt attached, no priced turns'
     : incomplete && !breaches.length ? `${money(cost)} estimated on priced turns only`
       : `${money(cost)} estimated`;
-  const conclusion = breaches.length ? 'failure' : anyIncomplete ? 'neutral' : 'success';
+  // Partial or missing price coverage is not a pass. The check is neutral
+  // rather than a failure: the Action likewise reports the gap without
+  // failing the job unless the priced sum is already over the cap.
+  const conclusion = breaches.length ? 'failure' : (anyIncomplete || priceNotEvaluated) ? 'neutral' : 'success';
   return {
     conclusion,
     output: {

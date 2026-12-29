@@ -612,8 +612,8 @@ test('github-app: priced spend over the cap stays failure with partial coverage'
 });
 
 test('github-app: a null cost or a null cost-per-100-lines is never a failure, it is not evaluated', () => {
-  const noCost = evaluateCap({ receipt: receipt({ costUsd: null }), cap: { maxCostUsd: 1, maxCostPer100Lines: null } });
-  assert.equal(noCost.conclusion, 'success');
+  const noCost = evaluateCap({ receipt: receipt({ costUsd: null, coverage: 0 }), cap: { maxCostUsd: 1, maxCostPer100Lines: null } });
+  assert.equal(noCost.conclusion, 'neutral');
   assert.match(noCost.output.summary, /not evaluated/);
   assert.match(noCost.output.title, /no priced turns/);
 

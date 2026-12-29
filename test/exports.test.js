@@ -376,6 +376,21 @@ test('evaluateScopedBudgets: unpriced turns are unknown, never [ok] $0.00', () =
   assert.doesNotMatch(text, /\[ok\].*\$0\.00/);
 });
 
+test('evaluateScopedBudgets: partial coverage still warns when priced spend already warrants it', () => {
+  const now = new Date('2026-08-24T00:00:00.000Z');
+  const records = [
+    encRec({ rp: 'demo-repo', co: 85, d: '2026-08-05' }),
+    encRec({ rp: 'demo-repo', d: '2026-08-06', co: undefined }),
+  ];
+  const store = fakeStore(records, 'partial-warn-test');
+  const config = { budgets: [{ id: 'demo-repo-cap', scope: 'repo', repo: 'demo-repo', monthlyUsd: 100, warnAt: 0.8 }] };
+
+  const rows = evaluateScopedBudgets({ config, store, now });
+  assert.equal(rows[0].spentUsd, 85);
+  assert.equal(rows[0].state, 'warn');
+  assert.equal(rows[0].unpricedTurns, 1);
+});
+
 test('evaluateScopedBudgets: partial price coverage under the cap is unknown, not ok', () => {
   const now = new Date('2026-08-24T00:00:00.000Z');
   const records = [
@@ -434,4 +449,40 @@ test('evaluateScopedBudgets: last refresh source errors keep an under-cap row fr
   const rows = evaluateScopedBudgets({ config, store, now });
   assert.equal(rows[0].state, 'unknown');
   assert.match(rows[0].note, /source errors/);
+});
+
+test('evaluateScopedBudgets: an activity-only source error does not pin token budgets at unknown', () => {
+  const now = new Date('2026-08-24T00:00:00.000Z');
+  const records = [encRec({ rp: 'demo-repo', co: 10, d: '2026-08-05' })];
+  const store = fakeStore(records, 'activity-error-test');
+  store.state.lastRefreshErrors = [{ id: 'git', status: 'error', measurement: 'activity' }];
+  const config = { budgets: [{ id: 'total-cap', scope: 'total', monthlyUsd: 100 }] };
+
+  const rows = evaluateScopedBudgets({ config, store, now });
+  assert.equal(rows[0].state, 'ok');
+  assert.equal(rows[0].spentUsd, 10);
+});
+
+test('evaluateScopedBudgets: a never-refreshed store still reports team data from the sync folder', () => {
+  const now = new Date('2026-08-24T00:00:00.000Z');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-team-sync-'));
+  fs.writeFileSync(path.join(dir, 'm-test.jsonl'), JSON.stringify({
+    machineId: 'm-test', date: '2026-08-10', requests: 2, estCostUsd: 12,
+  }) + '\n');
+  const store = { state: { lastRefresh: null, records: 0 }, scanRecords() {} };
+  const config = {
+    budgets: [
+      { id: 'total-cap', scope: 'total', monthlyUsd: 100 },
+      { id: 'team-cap', scope: 'team', monthlyUsd: 100 },
+    ],
+    sync: { enabled: true, dir },
+  };
+
+  const rows = evaluateScopedBudgets({ config, store, now });
+  const total = rows.find((r) => r.scope === 'total');
+  const team = rows.find((r) => r.scope === 'team');
+  assert.equal(total.state, 'unknown');
+  assert.equal(team.spentUsd, 12);
+  assert.equal(team.state, 'ok');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

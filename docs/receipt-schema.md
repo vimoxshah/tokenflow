@@ -99,8 +99,9 @@ receipt is a v0 receipt with `schemaVersion: 1` and, optionally, these two field
 - `renderReceiptV0Markdown(receipt)` renders a v1 receipt too, unchanged for v0 input.
   When `ticket` is set it adds a Ticket row (linked when `url` is set, plain text
   otherwise); when `verdict` is set it adds a Budget row saying over budget, within
-  budget, or within cap on priced turns only when coverage is under 100%, with the
-  cap(s) checked. Neither row appears for a receipt that doesn't carry
+  budget, within cap on priced turns only when coverage is under 100%, or not
+  evaluated when nothing was priced, with the cap(s) checked. Neither row appears
+  for a receipt that doesn't carry
   the field (every v0 receipt, and a v1 receipt that left it `null`).
 
 ### Compatibility rule

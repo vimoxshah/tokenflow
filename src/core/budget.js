@@ -18,10 +18,11 @@
  *  - "projected" is always labelled as a projection; never shown as charged.
  *  - If there is insufficient history for a forecast (< 3 days of data this
  *    month), the state is "unknown" and no alert fires. Never fabricate $0.
- *  - Missing price coverage is not zero spend. If any request this month is
- *    unpriced and the priced sum is still under the cap, the state is
- *    "unknown" rather than "safe". A priced sum already at or over the cap
- *    stays "over": missing cost can only add.
+ *  - Missing price coverage is not zero spend. If any usage request this
+ *    month is unpriced, a "safe" verdict becomes "unknown". Warnings and
+ *    overage that the priced data already justifies still fire: missing
+ *    cost can only add. Activity-only records are not usage and do not
+ *    affect coverage.
  *  - Alert dedup keeps the highest level already fired this month. Dropping
  *    back to safe or unknown does not reset that memory, so approaching
  *    cannot re-fire later in the same month.
@@ -107,15 +108,6 @@ export function computeBudgetState(status, budget, today) {
     };
   }
 
-  if (coverage.unpricedRequests > 0) {
-    return {
-      state: 'unknown', monthKey,
-      spent, projected: projected ?? null, budget: budget.monthly,
-      ...coverage,
-      reason: `${coverage.unpricedRequests} request(s) this month have no configured price, so spend against the cap is incomplete`,
-    };
-  }
-
   if (projected == null) {
     return {
       state: 'unknown', monthKey,
@@ -127,26 +119,49 @@ export function computeBudgetState(status, budget, today) {
 
   const pct = projected / budget.monthly;
   if (pct >= warnPct) {
+    const coverageNote = coverage.unpricedRequests > 0
+      ? ` Price coverage is incomplete (${coverage.unpricedRequests} unpriced request(s)); missing cost can only raise this projection.`
+      : '';
     return {
       state: 'approaching', monthKey,
       spent, projected, budget: budget.monthly,
       ...coverage,
-      message: `Projected month-end spend ${fmt(projected)} is ${Math.round(pct * 100)}% of your ${fmt(budget.monthly)} budget.`,
+      message: `Projected month-end spend ${fmt(projected)} is ${Math.round(pct * 100)}% of your ${fmt(budget.monthly)} budget.${coverageNote}`,
+    };
+  }
+  // Priced projection is under the warn line. Unpriced usage can still push
+  // the true total over, so this cannot be called safe.
+  if (coverage.unpricedRequests > 0) {
+    return {
+      state: 'unknown', monthKey,
+      spent, projected, budget: budget.monthly,
+      ...coverage,
+      reason: `${coverage.unpricedRequests} request(s) this month have no configured price, so spend against the cap is incomplete`,
     };
   }
   return { state: 'safe', monthKey, spent, projected, budget: budget.monthly, ...coverage };
 }
 
 /**
- * Price coverage for the month-to-date slice. `pricedRequests` is the cube's
- * `costReq`. When a live status carries `requests` but not `pricedRequests`
- * (a snapshot written before coverage was recorded), coverage is unknown
- * rather than assumed complete.
- * @param {{requests?:number, pricedRequests?:number}} mtd
+ * Price coverage for the month-to-date slice. Prefer the explicit
+ * `unpricedRequests` / `pricedRequests` pair written by live status, which
+ * counts only primary usage. A snapshot that has `requests` but no coverage
+ * fields is treated as incomplete rather than fully priced.
+ * @param {{requests?:number, pricedRequests?:number, unpricedRequests?:number, priceCoverage?:number|null}} mtd
  */
 function monthCoverage(mtd) {
-  const requests = typeof mtd.requests === 'number' ? mtd.requests : null;
   const pricedRequests = typeof mtd.pricedRequests === 'number' ? mtd.pricedRequests : null;
+  const unpricedExplicit = typeof mtd.unpricedRequests === 'number' ? mtd.unpricedRequests : null;
+  if (pricedRequests !== null && unpricedExplicit !== null) {
+    const requests = pricedRequests + unpricedExplicit;
+    return {
+      requests,
+      pricedRequests,
+      unpricedRequests: unpricedExplicit,
+      priceCoverage: typeof mtd.priceCoverage === 'number' ? mtd.priceCoverage : (requests > 0 ? pricedRequests / requests : null),
+    };
+  }
+  const requests = typeof mtd.requests === 'number' ? mtd.requests : null;
   if (requests === null) {
     return { requests: null, pricedRequests: null, unpricedRequests: 0, priceCoverage: null };
   }
@@ -272,9 +287,9 @@ export function scopedBudgetState({ spentUsd, monthlyUsd, warnAt = 0.8, unpriced
   const spent = spentUsd > 0 ? spentUsd : 0;
   const share = spent / monthlyUsd;
   if (share >= 1) return { spentUsd: spent, monthlyUsd, warnAt, share, state: 'over' };
+  if (share >= warnAt) return { spentUsd: spent, monthlyUsd, warnAt, share, state: 'warn' };
   if (unpricedTurns > 0) {
     return { spentUsd: spent, monthlyUsd, warnAt, share, state: 'unknown' };
   }
-  const state = share >= warnAt ? 'warn' : 'ok';
-  return { spentUsd: spent, monthlyUsd, warnAt, share, state };
+  return { spentUsd: spent, monthlyUsd, warnAt, share, state: 'ok' };
 }

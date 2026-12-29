@@ -45,15 +45,42 @@ function costOf(m) {
   };
 }
 
+/**
+ * @param {object} m
+ * @param {{date?:string, sessions?:number, pricedRequests?:number, unpricedRequests?:number, priceCoverage?:number|null}} [extra]
+ */
 function usageSlice(m, extra = {}) {
   return {
     tokens: { total: m.total, input: m.in, output: m.out, cacheRead: m.cr, cacheWrite: m.cw },
     requests: m.req,
-    pricedRequests: m.costReq || 0,
-    unpricedRequests: Math.max(0, (m.req || 0) - (m.costReq || 0)),
-    priceCoverage: m.req ? (m.costReq || 0) / m.req : null,
     ...costOf(m),
     ...extra,
+  };
+}
+
+/**
+ * Price coverage for usage the budget is expected to price: primary records
+ * only. Activity-only rows (git commits, Cursor edits, Cline sessions) are
+ * not usage. A primary record with a stored cost — estimated or measured —
+ * counts as priced.
+ * @param {string} from YYYY-MM-DD
+ * @param {string} to YYYY-MM-DD
+ */
+function primaryPriceCoverage(from, to) {
+  const store = new Store();
+  let requests = 0;
+  let pricedRequests = 0;
+  store.scanRecords((o) => {
+    if (o.ms !== MEASUREMENT.PRIMARY) return;
+    if (o.d < from || o.d > to) return;
+    requests += 1;
+    if (o.co !== null && o.co !== undefined) pricedRequests += 1;
+  });
+  const unpricedRequests = Math.max(0, requests - pricedRequests);
+  return {
+    pricedRequests,
+    unpricedRequests,
+    priceCoverage: requests > 0 ? pricedRequests / requests : null,
   };
 }
 
@@ -254,7 +281,7 @@ export function buildLiveStatus(opt = {}) {
       today: usageSlice(todayM, { date: today, sessions: filterSessions(b.sessions, { from: today, to: today, includeOverlay }).length }),
       yesterday: usageSlice(yesterdayM, { date: yesterday }),
       weekToDate: usageSlice(wtdM),
-      monthToDate: usageSlice(mtdM),
+      monthToDate: usageSlice(mtdM, primaryPriceCoverage(`${today.slice(0, 7)}-01`, today)),
       allTime: {
         tokens: { total: reported ? all.total : null },
         from: v.range.from, to: v.range.to, includeOverlay,
@@ -573,7 +600,13 @@ export function currentStatus(opt = {}) {
     ?? ((cfg.watch?.intervalSeconds ?? 120) * 1000) + 60000;
   if (cached && !withComputedFreshness(cached).freshness.stale) {
     const age = Date.now() - new Date(cached.generatedAt).getTime();
-    if (age <= maxAgeMs) return { status: withComputedFreshness(cached), fromWatch: true };
+    const mtd = cached.usage?.monthToDate;
+    const hasCoverage = mtd && typeof mtd.pricedRequests === 'number' && typeof mtd.unpricedRequests === 'number';
+    // An older watcher snapshot has no coverage fields. Using it would make
+    // every request look unpriced, so rebuild instead.
+    if (age <= maxAgeMs && (mtd == null || hasCoverage)) {
+      return { status: withComputedFreshness(cached), fromWatch: true };
+    }
   }
   const fresh = buildLiveStatus({ config: cfg });
   // Carry daemon identity over ONLY while THAT daemon is really there. A

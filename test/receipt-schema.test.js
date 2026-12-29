@@ -358,6 +358,13 @@ test('renderReceiptV0Markdown: renders a verdict line for both over-budget and w
   });
   assert.match(renderReceiptV0Markdown(partial), /\| Budget \| within cap on priced turns only \(cap \$5\.00\) \|/);
 
+  const nonePriced = v1Receipt({
+    costUsd: null,
+    coverage: 0,
+    verdict: { maxCostUsd: 5, maxCostPer100Lines: null, overBudget: false },
+  });
+  assert.match(renderReceiptV0Markdown(nonePriced), /\| Budget \| not evaluated \(cap \$5\.00\) \|/);
+
   const v0Only = validReceipt();
   const mdV0 = renderReceiptV0Markdown(v0Only);
   assert.doesNotMatch(mdV0, /\| Ticket \|/);

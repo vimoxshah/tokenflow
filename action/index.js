@@ -142,21 +142,31 @@ export function readPolicyCaps({ cwd, policyFile }) {
   }
 }
 
-/**
 /** Share of turns that were priced, or null when the receipt does not say. */
 function receiptCoverage(receipt) {
   return typeof receipt.coverage === 'number' && Number.isFinite(receipt.coverage) ? receipt.coverage : null;
 }
 
+/** Percent label that never rounds an incomplete share up to 100. */
+function coveragePctLabel(coverage) {
+  const pct = coverage * 100;
+  const rounded = Math.round(pct);
+  if (rounded >= 100 && coverage < 1) return pct.toFixed(1);
+  return String(rounded);
+}
+
 function coverageSuffix(receipt) {
   const coverage = receiptCoverage(receipt);
-  if (coverage === null || coverage >= 1) return '';
-  return ` on priced turns only (${Math.round(coverage * 100)}% priced)`;
+  if (coverage === null) return ' on priced turns only (coverage unknown)';
+  if (coverage >= 1) return '';
+  return ` on priced turns only (${coveragePctLabel(coverage)}% priced)`;
 }
 
 function coverageIncomplete(receipt) {
   const coverage = receiptCoverage(receipt);
-  return coverage !== null && coverage < 1;
+  // A priced receipt with no coverage field cannot prove every turn was priced.
+  if (coverage === null) return receipt.costUsd !== null;
+  return coverage < 1;
 }
 
 /**

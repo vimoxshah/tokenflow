@@ -390,9 +390,11 @@ test('tools/call tokenflow_budget: the cap, the month so far, and a projection l
   assert.equal(typeof b.priceCoverage, 'number');
   assert.equal(typeof b.unpricedRequests, 'number');
   assert.equal(typeof b.pricedRequests, 'number');
-  if (b.unpricedRequests > 0 && b.spentUsd < b.monthlyUsd) {
-    assert.equal(b.state, 'unknown');
-  }
+  // Date-relative mock data can land in approaching / over / unknown depending
+  // on the calendar. The invariant is only that incomplete coverage is never
+  // reported as safe.
+  if (b.unpricedRequests > 0) assert.notEqual(b.state, 'safe');
+  if (b.state === 'safe') assert.equal(b.unpricedRequests, 0);
   assert.equal(await c.close(), 0);
 });
 

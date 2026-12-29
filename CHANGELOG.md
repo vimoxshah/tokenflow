@@ -9,9 +9,10 @@ All notable changes to TokenFlow are recorded here. Versions follow
 
 - Budget verdicts no longer treat missing or partial price coverage as `$0` /
   safe / "within budget". Scoped and monthly CLI budgets, the GitHub Action,
-  the GitHub App check, and `tokenflow_budget` report `unknown` or "not fully
-  evaluated" when some usage is unpriced and the priced sum is still under
-  the cap, and they keep `over` when the priced sum already exceeds it.
+  the GitHub App check, and `tokenflow_budget` keep approaching / warn / over
+  when the priced data already justifies those states, and otherwise report
+  `unknown` or "not fully evaluated" when some usage is unpriced. Activity-only
+  records are excluded from monthly price coverage.
 - Budget alerts no longer re-fire later in the same month after the state
   drops back to safe or unknown.
 
