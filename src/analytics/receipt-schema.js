@@ -309,7 +309,9 @@ export function renderReceiptV0Markdown(receipt) {
     const caps = [];
     if (v.maxCostUsd !== null) caps.push(`cap ${money(v.maxCostUsd)}`);
     if (v.maxCostPer100Lines !== null) caps.push(`cap ${money(v.maxCostPer100Lines)} per 100 lines`);
-    L.push(`| Budget | ${v.overBudget ? 'over budget' : 'within budget'}${caps.length ? ` (${caps.join(', ')})` : ''} |`);
+    const incomplete = !v.overBudget && typeof receipt.coverage === 'number' && receipt.coverage < 1;
+    const label = v.overBudget ? 'over budget' : incomplete ? 'within cap on priced turns only' : 'within budget';
+    L.push(`| Budget | ${label}${caps.length ? ` (${caps.join(', ')})` : ''} |`);
   }
   L.push('');
   L.push(`<sub>${receipt.notes.join(' ')}</sub>`);

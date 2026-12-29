@@ -35,7 +35,8 @@ On `pull_request` (`opened`, `synchronize`, `reopened`) and on a `push` to
 | Situation | Check run conclusion |
 | --- | --- |
 | No receipt note on the head sha yet | `neutral` |
-| Receipt found, no cap declared or within every declared cap | `success` |
+| Receipt found, no cap declared or within every declared cap, every turn priced | `success` |
+| Receipt found, priced spend within the cap, but some turns unpriced | `neutral` |
 | Receipt found and over a cap in `.tokenflow/policy.yaml` | `failure` |
 
 A pull request opened before its note is pushed gets a `neutral` check
@@ -62,8 +63,9 @@ These are the same two keys `src/core/policy.js` validates and the Action
 reads, so one committed file drives the pre-push hook, the Action and this
 receiver. A cap only fires on a number the receipt actually carries: a receipt
 with no priced turns, or with no changed-line cost, reports the cap as "not
-evaluated" instead of guessing. A missing, unreadable or malformed
-`policy.yaml` means no cap, never a failed check.
+evaluated" instead of guessing. Partial price coverage is not a pass: the
+check is `neutral` and the summary names the coverage. A missing, unreadable
+or malformed `policy.yaml` means no cap, never a failed check.
 
 Note that `guard:` in the same file is a different thing: those are per-session
 live thresholds for the hook on a developer's machine, and they are never read

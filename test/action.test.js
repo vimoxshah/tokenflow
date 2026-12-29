@@ -475,6 +475,26 @@ test('judgeBudget: exactly at the cap counts as within budget, not over', () => 
   assert.equal(budget.heading, 'Within budget');
 });
 
+test('judgeBudget: partial price coverage under the cap is not "Within budget"', () => {
+  const budget = judgeBudget(
+    { costUsd: 1, coverage: 0.1, costPer100Lines: null },
+    { maxCostUsd: 5, maxCostPer100Lines: null },
+  );
+  assert.equal(budget.overBudget, false);
+  assert.equal(budget.heading, 'Budget cap not fully evaluated');
+  assert.match(budget.details.join(' '), /10% priced/);
+  assert.doesNotMatch(budget.heading, /Within budget/);
+});
+
+test('judgeBudget: priced spend over the cap stays over even with partial coverage', () => {
+  const budget = judgeBudget(
+    { costUsd: 50, coverage: 0.1, costPer100Lines: null },
+    { maxCostUsd: 5, maxCostPer100Lines: null },
+  );
+  assert.equal(budget.overBudget, true);
+  assert.equal(budget.heading, 'Over budget');
+});
+
 test('action.yml files: root and action/ agree on everything except runs.main', () => {
   const root = parseYaml(fs.readFileSync(path.join(ROOT, 'action.yml'), 'utf8'));
   const nested = parseYaml(fs.readFileSync(path.join(ROOT, 'action', 'action.yml'), 'utf8'));

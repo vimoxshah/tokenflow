@@ -298,7 +298,9 @@ test('tools/call tokenflow_receipt: with no repo it uses the directory the serve
   // This checkout has no synthetic sessions, so the honest answer is "none",
   // but it must have resolved THIS repository from the directory alone.
   assert.equal(r.found, false);
-  assert.equal(r.repo, 'tokenflow');
+  // Identity is the checkout directory's basename, which is `tokenflow` in a
+  // normal clone and whatever this workspace folder is named otherwise.
+  assert.equal(r.repo, path.basename(ROOT));
   // The branch is deliberately NOT asserted to be a string here. CI checks a
   // pull request out at a detached HEAD, which names no branch, and null is
   // the documented answer for that. The branch read is pinned against a repo
@@ -385,6 +387,12 @@ test('tools/call tokenflow_budget: the cap, the month so far, and a projection l
   assert.match(b.month, /^\d{4}-\d{2}$/);
   assert.ok(b.spentUsd > 0);
   assert.match(b.note, /not a charge/);
+  assert.equal(typeof b.priceCoverage, 'number');
+  assert.equal(typeof b.unpricedRequests, 'number');
+  assert.equal(typeof b.pricedRequests, 'number');
+  if (b.unpricedRequests > 0 && b.spentUsd < b.monthlyUsd) {
+    assert.equal(b.state, 'unknown');
+  }
   assert.equal(await c.close(), 0);
 });
 

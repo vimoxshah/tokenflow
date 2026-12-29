@@ -18,8 +18,15 @@
  *  - "projected" is always labelled as a projection; never shown as charged.
  *  - If there is insufficient history for a forecast (< 3 days of data this
  *    month), the state is "unknown" and no alert fires. Never fabricate $0.
- *  - State resets when the calendar month changes, so each month can fire
- *    its own approaching/over alerts exactly once.
+ *  - Missing price coverage is not zero spend. If any request this month is
+ *    unpriced and the priced sum is still under the cap, the state is
+ *    "unknown" rather than "safe". A priced sum already at or over the cap
+ *    stays "over": missing cost can only add.
+ *  - Alert dedup keeps the highest level already fired this month. Dropping
+ *    back to safe or unknown does not reset that memory, so approaching
+ *    cannot re-fire later in the same month.
+ *  - The highest alerted level resets when the calendar month changes, so
+ *    each month can fire its own approaching/over alerts exactly once.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,10 +40,27 @@ const STATE_FILE = () => {
 };
 
 /**
+ * @typedef {{
+ *   state: string,
+ *   monthKey?: string,
+ *   spent?: number|null,
+ *   projected?: number|null,
+ *   budget?: number,
+ *   message?: string,
+ *   reason?: string,
+ *   requests?: number|null,
+ *   pricedRequests?: number|null,
+ *   unpricedRequests?: number,
+ *   priceCoverage?: number|null,
+ * }} BudgetState
+ */
+
+/**
  * Compute the current budget state from a live status snapshot.
  * @param {object} status live status (usage.monthToDate, velocity, forecast)
  * @param {{monthly:number, warnAtPct?:number}} budget config.budget
  * @param {string} today YYYY-MM-DD
+ * @returns {BudgetState|null}
  */
 export function computeBudgetState(status, budget, today) {
   if (!budget?.monthly || !(budget.monthly > 0)) return null;
@@ -44,16 +68,27 @@ export function computeBudgetState(status, budget, today) {
   if (!mtd) return null;
 
   const spent = mtd.cost ?? null;                    // estimated; measured kept separate
-  if (spent == null) return { state: 'unknown', reason: 'no priced usage yet this month' };
+  const monthKey = today.slice(0, 7);
+  const coverage = monthCoverage(mtd);
+
+  if (spent == null) {
+    return {
+      state: 'unknown', monthKey, spent: null, budget: budget.monthly,
+      ...coverage,
+      reason: 'no priced usage yet this month',
+    };
+  }
 
   const warnPct = (budget.warnAtPct ?? 80) / 100;
-  const monthKey = today.slice(0, 7);
 
   // Actual overage is checkable immediately and needs no forecast.
+  // Unpriced requests can only add to spend, so a priced sum already at
+  // the cap is still over.
   if (spent >= budget.monthly) {
     return {
       state: 'over_budget_actual', monthKey,
       spent, budget: budget.monthly,
+      ...coverage,
       message: `Month-to-date spend ${fmt(spent)} has reached your ${fmt(budget.monthly)} budget.`,
     };
   }
@@ -61,30 +96,73 @@ export function computeBudgetState(status, budget, today) {
   // Projected month-end: prefer the engine's linear-trend forecast cost;
   // fall back to pace-based extrapolation only if velocity exists.
   const projected = status.forecast?.monthEndCost ?? projectFromPace(status, today);
+
+  // A priced projection already at the cap is still over, even with gaps.
+  if (projected != null && projected >= budget.monthly) {
+    return {
+      state: 'over_budget_projected', monthKey,
+      spent, projected, budget: budget.monthly,
+      ...coverage,
+      message: `Projected month-end spend ${fmt(projected)} exceeds your ${fmt(budget.monthly)} budget (projection, not an actual charge).`,
+    };
+  }
+
+  if (coverage.unpricedRequests > 0) {
+    return {
+      state: 'unknown', monthKey,
+      spent, projected: projected ?? null, budget: budget.monthly,
+      ...coverage,
+      reason: `${coverage.unpricedRequests} request(s) this month have no configured price, so spend against the cap is incomplete`,
+    };
+  }
+
   if (projected == null) {
     return {
       state: 'unknown', monthKey,
       spent, budget: budget.monthly,
+      ...coverage,
       reason: 'not enough history this month for a forecast',
     };
   }
 
   const pct = projected / budget.monthly;
-  if (pct >= 1) {
-    return {
-      state: 'over_budget_projected', monthKey,
-      spent, projected, budget: budget.monthly,
-      message: `Projected month-end spend ${fmt(projected)} exceeds your ${fmt(budget.monthly)} budget (projection, not an actual charge).`,
-    };
-  }
   if (pct >= warnPct) {
     return {
       state: 'approaching', monthKey,
       spent, projected, budget: budget.monthly,
+      ...coverage,
       message: `Projected month-end spend ${fmt(projected)} is ${Math.round(pct * 100)}% of your ${fmt(budget.monthly)} budget.`,
     };
   }
-  return { state: 'safe', monthKey, spent, projected, budget: budget.monthly };
+  return { state: 'safe', monthKey, spent, projected, budget: budget.monthly, ...coverage };
+}
+
+/**
+ * Price coverage for the month-to-date slice. `pricedRequests` is the cube's
+ * `costReq`. When a live status carries `requests` but not `pricedRequests`
+ * (a snapshot written before coverage was recorded), coverage is unknown
+ * rather than assumed complete.
+ * @param {{requests?:number, pricedRequests?:number}} mtd
+ */
+function monthCoverage(mtd) {
+  const requests = typeof mtd.requests === 'number' ? mtd.requests : null;
+  const pricedRequests = typeof mtd.pricedRequests === 'number' ? mtd.pricedRequests : null;
+  if (requests === null) {
+    return { requests: null, pricedRequests: null, unpricedRequests: 0, priceCoverage: null };
+  }
+  if (pricedRequests === null) {
+    return {
+      requests, pricedRequests: null, unpricedRequests: requests,
+      priceCoverage: null,
+    };
+  }
+  const unpricedRequests = Math.max(0, requests - pricedRequests);
+  return {
+    requests,
+    pricedRequests,
+    unpricedRequests,
+    priceCoverage: requests > 0 ? pricedRequests / requests : null,
+  };
 }
 
 function projectFromPace(status, today) {
@@ -97,33 +175,52 @@ function projectFromPace(status, today) {
 
 function fmt(n) { return `$${(Math.round(n * 100) / 100).toLocaleString('en-US')}`; }
 
+const ALERT_RANK = { safe: 0, unknown: 0, approaching: 1, over_budget_projected: 2, over_budget_actual: 3 };
+
+function alertedRankOf(prev) {
+  if (!prev) return 0;
+  if (typeof prev.alertedRank === 'number') return prev.alertedRank;
+  return ALERT_RANK[prev.state] ?? 0;
+}
+
 /**
  * Decide whether an alert should FIRE now, given persisted state.
  * Dedup: each state fires once per calendar month. Escalation
  * (approaching → over_budget_projected / over_budget_actual) re-fires because
- * it is strictly more urgent than what was already sent.
+ * it is strictly more urgent than what was already sent. Returning to safe
+ * or unknown does not forget the highest level already alerted this month.
  * @returns {{fire: boolean, state: object}}
  */
 export function shouldAlert(newState, opt = {}) {
+  const prev = loadState();
+  const monthKey = newState?.monthKey || prev?.monthKey;
+  const sameMonth = !!(prev?.monthKey && monthKey && prev.monthKey === monthKey);
+  const priorRank = sameMonth ? alertedRankOf(prev) : 0;
+
   if (!newState || newState.state === 'safe' || newState.state === 'unknown') {
-    persist({ state: newState?.state || 'safe', monthKey: newState?.monthKey });
+    persist({
+      state: newState?.state || 'safe',
+      monthKey,
+      alertedRank: priorRank,
+    });
     return { fire: false, state: newState };
   }
-  const prev = loadState();
-  const sameMonth = prev?.monthKey === newState.monthKey;
-  const RANK = { safe: 0, unknown: 0, approaching: 1, over_budget_projected: 2, over_budget_actual: 3 };
 
   let fire;
   if (!sameMonth) {
     fire = true;                                   // new month → alert again
-  } else if ((RANK[newState.state] ?? 0) > (RANK[prev.state] ?? 0)) {
+  } else if ((ALERT_RANK[newState.state] ?? 0) > priorRank) {
     fire = true;                                   // escalated urgency
   } else {
     fire = false;                                  // already alerted at this level
   }
 
   if (opt.force) fire = true;
-  if (fire) persist({ state: newState.state, monthKey: newState.monthKey });
+  persist({
+    state: newState.state,
+    monthKey: newState.monthKey,
+    alertedRank: fire ? Math.max(priorRank, ALERT_RANK[newState.state] ?? 0) : priorRank,
+  });
   return { fire, state: newState };
 }
 
@@ -155,21 +252,29 @@ export function resetBudgetState() { try { fs.unlinkSync(STATE_FILE()); } catch 
 //                                # meaning as `limits[].warnAt`
 //
 // This function is the pure evaluator only: given what was already spent in
-// a scope and its declared cap, decide ok / warn / over. Finding "what was
-// spent" for a repo or a team needs I/O (the store, the sync folder) and
-// lives in src/commands/budget-scopes.js so this module stays dependency-free
-// and unit-testable without a filesystem.
+// a scope and its declared cap, decide ok / warn / over / unknown. Finding
+// "what was spent" for a repo or a team needs I/O (the store, the sync
+// folder) and lives in src/commands/budget-scopes.js so this module stays
+// dependency-free and unit-testable without a filesystem.
 
 /**
- * @param {{spentUsd?:number, monthlyUsd?:number, warnAt?:number}} [input]
- * @returns {{spentUsd:number, monthlyUsd:number, warnAt:number, share:number, state:'ok'|'warn'|'over'}|null}
+ * @param {{spentUsd?:number|null, monthlyUsd?:number, warnAt?:number, unpricedTurns?:number}} [input]
+ * @returns {{spentUsd:number|null, monthlyUsd:number, warnAt:number, share:number|null, state:'ok'|'warn'|'over'|'unknown'}|null}
  *   null when no positive monthly cap was declared for this scope (including
  *   when called with nothing at all — the same "no cap" answer).
+ *   `spentUsd: null` means the cost is unknown, never $0.
  */
-export function scopedBudgetState({ spentUsd, monthlyUsd, warnAt = 0.8 } = {}) {
+export function scopedBudgetState({ spentUsd, monthlyUsd, warnAt = 0.8, unpricedTurns = 0 } = {}) {
   if (!(monthlyUsd > 0)) return null;
+  if (spentUsd == null || !Number.isFinite(spentUsd)) {
+    return { spentUsd: null, monthlyUsd, warnAt, share: null, state: 'unknown' };
+  }
   const spent = spentUsd > 0 ? spentUsd : 0;
   const share = spent / monthlyUsd;
-  const state = share >= 1 ? 'over' : share >= warnAt ? 'warn' : 'ok';
+  if (share >= 1) return { spentUsd: spent, monthlyUsd, warnAt, share, state: 'over' };
+  if (unpricedTurns > 0) {
+    return { spentUsd: spent, monthlyUsd, warnAt, share, state: 'unknown' };
+  }
+  const state = share >= warnAt ? 'warn' : 'ok';
   return { spentUsd: spent, monthlyUsd, warnAt, share, state };
 }

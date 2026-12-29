@@ -81,5 +81,9 @@ budgets:
   data yet, the row says so plainly (`no team data`) rather than reporting a
   number nobody synced.
 
-Each row reports `spentUsd`, `monthlyUsd`, `share`, and a state: `ok`, `warn`
-(at or above `warnAt`), or `over` (at or above the cap).
+Each row reports `spentUsd`, `monthlyUsd`, `share`, price coverage, and a
+state: `ok`, `warn` (at or above `warnAt`), `over` (at or above the cap), or
+`unknown`. Missing price coverage is not `$0`: turns with no configured price
+leave `spentUsd` as the priced sum only, and if that sum is still under the
+cap the state is `unknown` rather than `ok`. A priced sum already at or over
+the cap stays `over`, because missing cost can only add.

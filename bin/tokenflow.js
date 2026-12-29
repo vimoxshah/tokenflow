@@ -1403,6 +1403,10 @@ async function cmdBudget() {
   console.log(`  Monthly cap:      $${budget.monthly.toLocaleString('en-US')} (warn at ${budget.warnAtPct ?? 80}%)`);
   if (st.spent != null) console.log(`  Spent (est. MTD): $${st.spent.toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
   if (st.projected != null) console.log(`  Projected EOM:    $${st.projected.toLocaleString('en-US', { maximumFractionDigits: 2 })}  ${C.dim}(projection)${C.r}`);
+  if (st.unpricedRequests > 0) {
+    const cov = st.priceCoverage == null ? 'n/a' : `${Math.round(st.priceCoverage * 100)}%`;
+    console.log(`  Price coverage:   ${cov}  ${C.dim}(${st.unpricedRequests} unpriced request(s) excluded from spend)${C.r}`);
+  }
 
   const color = st.state === 'safe' ? C.g : st.state === 'unknown' ? C.dim : C.red;
   console.log(`\n  State: ${color}${st.state.toUpperCase()}${C.r}`);

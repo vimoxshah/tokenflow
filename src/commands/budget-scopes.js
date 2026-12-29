@@ -23,6 +23,11 @@
  *   - team:  this machine's shared sync folder (`sync.dir`), if enabled; the
  *            budget engine never invents a team total nobody's synced.
  *
+ * Missing price coverage is not $0. A scope with turns but no priced turns
+ * reports `spentUsd: null` and `state: 'unknown'`. A scope whose priced sum
+ * is still under the cap, but that also has unpriced turns, is `unknown`
+ * rather than `ok`. A priced sum already at or over the cap stays `over`.
+ *
  * Repo/team scope needs a fresh, month-bounded receipt pass (buildReceiptsForStore
  * caches the *whole* store with no date window, so it cannot answer "this
  * month" by itself) — built here with the exact same pieces buildReceiptsForStore
@@ -48,15 +53,41 @@ function monthWindow(now) {
   return { from: `${today.slice(0, 7)}-01`, to: today };
 }
 
+function emptyCoverage() {
+  return { turns: 0, pricedTurns: 0, unpricedTurns: 0 };
+}
+
+function addCoverage(acc, rec) {
+  acc.turns += 1;
+  if (rec.estimated_cost !== null && rec.estimated_cost !== undefined) acc.pricedTurns += 1;
+  else acc.unpricedTurns += 1;
+}
+
+function spentFromCoverage(cost, cov) {
+  if (cov.turns === 0) return 0;
+  if (cov.pricedTurns === 0) return null;
+  return cost ?? 0;
+}
+
+function coverageNote(cov, extra) {
+  const parts = [];
+  if (extra) parts.push(extra);
+  if (cov.unpricedTurns > 0) {
+    parts.push(`${cov.unpricedTurns} unpriced turn(s); priced spend is incomplete`);
+  }
+  return parts.length ? parts.join('; ') : null;
+}
+
 /**
  * @param {object} b configured budget entry
- * @param {{spentUsd:number, note?:string}} extra
+ * @param {{spentUsd:number|null, note?:string|null, unpricedTurns?:number, turns?:number, pricedTurns?:number}} extra
  */
-function row(b, { spentUsd, note }) {
+function row(b, { spentUsd, note, unpricedTurns = 0, turns = 0, pricedTurns = 0 }) {
   const st = scopedBudgetState({
     spentUsd,
     monthlyUsd: b.monthlyUsd,
     warnAt: typeof b.warnAt === 'number' ? b.warnAt : 0.8,
+    unpricedTurns,
   });
   const label = b.scope === 'repo' ? (b.repo || b.id) : b.scope === 'team' ? 'Team' : 'Total';
   return {
@@ -68,7 +99,25 @@ function row(b, { spentUsd, note }) {
     share: st.share,
     state: st.state,
     note: note || null,
+    turns,
+    pricedTurns,
+    unpricedTurns,
+    priceCoverage: turns > 0 ? pricedTurns / turns : null,
   };
+}
+
+function unknownRow(b, note) {
+  return row(b, { spentUsd: null, note, unpricedTurns: 0, turns: 0, pricedTurns: 0 });
+}
+
+function refreshIncomplete(store) {
+  if (!store?.state?.lastRefresh) return 'store has not been refreshed';
+  const errors = store.state.lastRefreshErrors;
+  if (Array.isArray(errors) && errors.length) {
+    const ids = errors.map((e) => e.id || e.status).filter(Boolean).join(', ');
+    return ids ? `last refresh recorded source errors (${ids})` : 'last refresh recorded source errors';
+  }
+  return null;
 }
 
 /**
@@ -83,41 +132,93 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
   if (!valid.length) return [];
 
   const st = store || new Store();
+  const incomplete = refreshIncomplete(st);
+  if (!st.state?.lastRefresh) {
+    return valid.map((b) => unknownRow(b, incomplete));
+  }
+
   const { from, to } = monthWindow(now);
   const pricing = readJson(paths().pricing, {});
   const book = buildPriceBook(pricing);
+  const repoOf = makeRepoResolver();
 
   // One month-bounded receipts pass, reused by every total/repo row below.
-  const builder = createReceiptBuilder({ book, repoOf: makeRepoResolver() });
+  const builder = createReceiptBuilder({ book, repoOf });
+  const totalCov = emptyCoverage();
+  /** @type {Map<string, {turns:number, pricedTurns:number, unpricedTurns:number}>} */
+  const repoCov = new Map();
   st.scanRecords((o) => {
     if (o.ms !== MEASUREMENT.PRIMARY) return;
     if (o.d < from || o.d > to) return;
-    builder.add(decodeRecord(o));
+    const rec = decodeRecord(o);
+    builder.add(rec);
+    addCoverage(totalCov, rec);
+    const repo = repoOf(rec) || rec.repository || rec.project || null;
+    if (repo) {
+      if (!repoCov.has(repo)) repoCov.set(repo, emptyCoverage());
+      addCoverage(repoCov.get(repo), rec);
+    }
   });
   const scoped = builder.finish();
 
   const rows = [];
   for (const b of valid) {
     if (b.scope === 'total') {
-      rows.push(row(b, { spentUsd: scoped.totals.cost ?? 0 }));
+      const spentUsd = spentFromCoverage(scoped.totals.cost, totalCov);
+      const evaluated = row(b, {
+        spentUsd,
+        note: coverageNote(totalCov, null),
+        ...totalCov,
+      });
+      rows.push(applyIncompleteRefresh(evaluated, incomplete, b.monthlyUsd));
     } else if (b.scope === 'repo') {
       const R = scoped.repos.find((r) => r.repo === b.repo);
-      if (R) {
-        rows.push(row(b, { spentUsd: R.cost ?? 0 }));
+      const cov = repoCov.get(b.repo) || emptyCoverage();
+      if (R || cov.turns > 0) {
+        const spentUsd = spentFromCoverage(R ? R.cost : null, cov);
+        const evaluated = row(b, {
+          spentUsd,
+          note: coverageNote(cov, null),
+          ...cov,
+        });
+        rows.push(applyIncompleteRefresh(evaluated, incomplete, b.monthlyUsd));
       } else {
         const allTime = buildReceiptsForStore(st, pricing);
         const known = allTime.repos.some((r) => r.repo === b.repo);
-        rows.push(row(b, { spentUsd: 0, note: known ? 'no spend this month' : 'repository not seen in the store' }));
+        const evaluated = row(b, {
+          spentUsd: 0,
+          note: known ? 'no spend this month' : 'repository not seen in the store',
+        });
+        rows.push(applyIncompleteRefresh(evaluated, incomplete, b.monthlyUsd));
       }
     } else if (b.scope === 'team') {
-      if (!isEnabled(cfg)) { rows.push(row(b, { spentUsd: 0, note: 'no team data' })); continue; }
+      if (!isEnabled(cfg)) {
+        rows.push(unknownRow(b, 'no team data'));
+        continue;
+      }
       const dir = syncDir(cfg);
       const team = aggregate(dir, { from, to });
-      if (!team) { rows.push(row(b, { spentUsd: 0, note: 'no team data' })); continue; }
-      rows.push(row(b, { spentUsd: team.totals.estCostUsd || 0 }));
+      if (!team) {
+        rows.push(unknownRow(b, 'no team data'));
+        continue;
+      }
+      const spentUsd = typeof team.totals.estCostUsd === 'number' ? team.totals.estCostUsd : null;
+      const evaluated = row(b, { spentUsd, note: spentUsd == null ? 'no team data' : null });
+      rows.push(applyIncompleteRefresh(evaluated, incomplete, b.monthlyUsd));
     }
   }
   return rows;
+}
+
+function applyIncompleteRefresh(evaluated, incomplete, monthlyUsd) {
+  if (!incomplete) return evaluated;
+  if (evaluated.state === 'over') return evaluated;
+  if (typeof evaluated.spentUsd === 'number' && evaluated.spentUsd >= monthlyUsd) return evaluated;
+  return {
+    ...evaluated,
+    state: 'unknown',
+    note: evaluated.note ? `${evaluated.note}; ${incomplete}` : incomplete,
+  };
 }
 
 /** @param {object[]} rows from evaluateScopedBudgets() */
@@ -125,7 +226,7 @@ export function renderScopedBudgets(rows) {
   if (!rows.length) return 'No scoped budgets configured. Add one to config.yaml under `budgets:`.';
   const L = [];
   for (const r of rows) {
-    const tag = r.state === 'over' ? 'OVER' : r.state === 'warn' ? 'WARN' : 'ok';
+    const tag = r.state === 'over' ? 'OVER' : r.state === 'warn' ? 'WARN' : r.state === 'unknown' ? 'unknown' : 'ok';
     const shareTxt = pct(r.share, 0, 'n/a');
     L.push(`[${tag}] ${r.label} (${r.scope}): ${usd(r.spentUsd, 'n/a')} of ${usd(r.monthlyUsd, 'n/a')} (${shareTxt})${r.note ? `  ${r.note}` : ''}`);
   }

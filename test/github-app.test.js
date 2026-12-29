@@ -592,6 +592,25 @@ test('github-app: evaluateCap fails only on a declared cap the receipt actually 
   assert.match(overRate.output.summary, /receipt\.maxCostPer100Lines/);
 });
 
+test('github-app: partial price coverage under the cap is neutral, not success', () => {
+  const partial = evaluateCap({
+    receipt: receipt({ costUsd: 1, coverage: 0.1 }),
+    cap: { maxCostUsd: 5, maxCostPer100Lines: null },
+  });
+  assert.equal(partial.conclusion, 'neutral');
+  assert.match(partial.output.title, /priced turns only/);
+  assert.match(partial.output.summary, /10% priced/);
+  assert.doesNotMatch(partial.details.join(' '), /is within the \$5\.00 `receipt\.maxCostUsd` cap\.$/);
+});
+
+test('github-app: priced spend over the cap stays failure with partial coverage', () => {
+  const over = evaluateCap({
+    receipt: receipt({ costUsd: 50, coverage: 0.1 }),
+    cap: { maxCostUsd: 5, maxCostPer100Lines: null },
+  });
+  assert.equal(over.conclusion, 'failure');
+});
+
 test('github-app: a null cost or a null cost-per-100-lines is never a failure, it is not evaluated', () => {
   const noCost = evaluateCap({ receipt: receipt({ costUsd: null }), cap: { maxCostUsd: 1, maxCostPer100Lines: null } });
   assert.equal(noCost.conclusion, 'success');

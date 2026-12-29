@@ -334,6 +334,13 @@ export async function refresh(opt = {}) {
   store.saveCube({ tz: ctx.tz, pricingVersion: priceBook.version });
   store.saveSessions();
   store.saveActivity();
+  // Budget verdicts read this: a source that failed is not evidence of $0
+  // spend. `not-detected` is left out: an adapter with nothing to read is
+  // normally absent, and treating that as an error would mark every empty
+  // store unknown.
+  store.state.lastRefreshErrors = report.providers
+    .filter((p) => p.status === 'error' || p.status === 'detect-error' || p.status === 'partial')
+    .map((p) => ({ id: p.id, status: p.status }));
   store.saveState();
 
   report.finishedAt = new Date().toISOString();

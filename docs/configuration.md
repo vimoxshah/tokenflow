@@ -342,8 +342,10 @@ budgets:
 
 `total` sums every priced turn in the store this month; `repo` sums turns attributed to that
 repository; `team` reads this machine's shared sync folder, if enabled, and says so plainly
-(`no team data`) rather than reporting a number nobody synced. `tokenflow budget` prints every
-scoped row alongside the monthly cap. See [exports-and-budgets.md](exports-and-budgets.md).
+(`no team data`) rather than reporting a number nobody synced. Missing price coverage is not
+`$0`: a scope with unpriced turns whose priced sum is still under the cap is `unknown`, not
+`ok`. `tokenflow budget` prints every scoped row alongside the monthly cap. See
+[exports-and-budgets.md](exports-and-budgets.md).
 
 ### `watch` — the background refresher
 

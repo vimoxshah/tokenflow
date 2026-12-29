@@ -44,6 +44,38 @@ test('budget honesty: unknown state when no forecast data', () => {
   assert.equal(s.state, 'unknown');
 });
 
+test('budget honesty: partial price coverage under the cap is unknown, not safe', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 10, requests: 20, pricedRequests: 10 } },
+    forecast: { monthEndCost: 15 },
+    velocity: {},
+  }, { monthly: 100 }, '2026-08-24');
+  assert.equal(s.state, 'unknown');
+  assert.equal(s.spent, 10);
+  assert.equal(s.unpricedRequests, 10);
+  assert.equal(s.priceCoverage, 0.5);
+  assert.match(s.reason, /no configured price/);
+});
+
+test('budget honesty: priced spend already over the cap stays over with unpriced requests', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 250, requests: 20, pricedRequests: 10 } },
+    forecast: { monthEndCost: 300 },
+    velocity: {},
+  }, { monthly: 200 }, '2026-08-24');
+  assert.equal(s.state, 'over_budget_actual');
+});
+
+test('budget honesty: fully priced under cap stays safe', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 100, requests: 10, pricedRequests: 10 } },
+    forecast: { monthEndCost: 150 },
+    velocity: {},
+  }, { monthly: 200 }, '2026-08-24');
+  assert.equal(s.state, 'safe');
+  assert.equal(s.priceCoverage, 1);
+});
+
 test('budget dedup: same state fires once per month', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-'));
   process.env.TOKENFLOW_HOME = tmp;
@@ -69,6 +101,26 @@ test('budget dedup: same state fires once per month', () => {
     const nextMonth = computeBudgetState(status(0, 180), { monthly: 200 }, '2026-09-24');
     const nm = m.shouldAlert(nextMonth);
     assert.equal(nm.fire, true);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+});
+
+test('budget dedup: dropping to safe or unknown does not re-fire approaching later in the month', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-osc-'));
+  process.env.TOKENFLOW_HOME = tmp;
+  fs.rmSync(path.join(tmp, 'data'), { recursive: true, force: true });
+
+  return import('../src/core/budget.js').then(async (m) => {
+    m.resetBudgetState();
+    const approaching = computeBudgetState(status(100, 170), { monthly: 200 }, '2026-08-20');
+    const safe = computeBudgetState(status(100, 150), { monthly: 200 }, '2026-08-21');
+    const unknown = computeBudgetState({ usage: { monthToDate: { cost: null } } }, { monthly: 200 }, '2026-08-23');
+
+    assert.equal(m.shouldAlert(approaching).fire, true);
+    assert.equal(m.shouldAlert(safe).fire, false);
+    assert.equal(m.shouldAlert(approaching).fire, false, 'approaching must not re-fire after a safe day');
+    assert.equal(m.shouldAlert(unknown).fire, false);
+    assert.equal(m.shouldAlert(approaching).fire, false, 'approaching must not re-fire after an unknown day');
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });

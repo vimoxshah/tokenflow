@@ -30,7 +30,7 @@ command already does. Nothing leaves your machine.
 | `tokenflow_receipt` | `repo?`, `branch?` | what one branch has cost: dollars, the context/work split, turns, sessions, dates |
 | `tokenflow_policy` | `cwd?` | the guard caps in force here, and which layer each came from |
 | `tokenflow_usage` | `days?` (1 to 90, default 7) | tokens by bucket, cost, requests, sessions, top models |
-| `tokenflow_budget` | none | the monthly cap, spend so far, and the projected month end |
+| `tokenflow_budget` | none | the monthly cap, spend so far, price coverage, and the projected month end |
 
 Every call returns one text content block holding compact JSON, so an agent can
 parse the answer rather than read prose out of a table.
@@ -50,7 +50,10 @@ repository), `personal` or `config` (this machine's own setting), and `default`
 Two honesty rules carry through from the rest of TokenFlow. Estimated cost (this
 machine's price table) and measured cost (what a gateway billed) are reported
 separately and never added together. A missing number is `null`, never `0`, so
-an agent cannot read "not known" as "free".
+an agent cannot read "not known" as "free". `tokenflow_budget` follows the same
+rule: `spentUsd` is the priced sum, `priceCoverage` says how much of the month
+that covers, and `state` is `unknown` rather than `safe` when some requests
+have no configured price and the priced sum is still under the cap.
 
 A tool that fails returns `isError: true` with a message rather than a JSON-RPC
 error, which is what the protocol asks for: a model can only correct a mistake

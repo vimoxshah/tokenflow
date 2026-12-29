@@ -72,9 +72,12 @@ With no cap declared (neither input set, no policy file, or the policy file only
 this action does not read), the comment and `$GITHUB_STEP_SUMMARY` are unchanged from today:
 no verdict line is added, and `verdict` reports "No budget cap declared". With at least one
 cap declared, a line is added above the receipt table: `**Over budget**`, `**Within budget**`,
-or `**Budget cap not evaluated**` when the declared cap has nothing on this receipt to compare
-against (rather than guessing a pass). A cap is exceeded only when the measured value is
-strictly greater than it; equal to the cap is within budget.
+`**Budget cap not fully evaluated**` when some turns are unpriced and the priced sum is still
+under the cap, or `**Budget cap not evaluated**` when the declared cap has nothing on this
+receipt to compare against (rather than guessing a pass). Partial price coverage is not a
+pass: the priced sum can still prove an overage, but it cannot prove "Within budget". A cap
+is exceeded only when the measured value is strictly greater than it; equal to the cap is
+within budget when every turn was priced.
 
 ## Notes on permissions
 

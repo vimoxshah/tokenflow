@@ -49,6 +49,9 @@ function usageSlice(m, extra = {}) {
   return {
     tokens: { total: m.total, input: m.in, output: m.out, cacheRead: m.cr, cacheWrite: m.cw },
     requests: m.req,
+    pricedRequests: m.costReq || 0,
+    unpricedRequests: Math.max(0, (m.req || 0) - (m.costReq || 0)),
+    priceCoverage: m.req ? (m.costReq || 0) / m.req : null,
     ...costOf(m),
     ...extra,
   };

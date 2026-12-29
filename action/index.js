@@ -143,11 +143,29 @@ export function readPolicyCaps({ cwd, policyFile }) {
 }
 
 /**
+/** Share of turns that were priced, or null when the receipt does not say. */
+function receiptCoverage(receipt) {
+  return typeof receipt.coverage === 'number' && Number.isFinite(receipt.coverage) ? receipt.coverage : null;
+}
+
+function coverageSuffix(receipt) {
+  const coverage = receiptCoverage(receipt);
+  if (coverage === null || coverage >= 1) return '';
+  return ` on priced turns only (${Math.round(coverage * 100)}% priced)`;
+}
+
+function coverageIncomplete(receipt) {
+  const coverage = receiptCoverage(receipt);
+  return coverage !== null && coverage < 1;
+}
+
+/**
  * Judge one receipt against the declared caps.
  * `overBudget` per cap requires a measured value on the receipt; a cap with
  * no matching measurement (e.g. `costPer100Lines` on a receipt with no
  * matched pull request) is reported as not evaluated rather than guessed as
- * either pass or fail.
+ * either pass or fail. Partial price coverage never yields "Within budget":
+ * the priced sum can still prove an overage, but it cannot prove a pass.
  * @param {object} receipt a validated receipt.v0 or receipt.v1 object
  * @param {{maxCostUsd:number|null, maxCostPer100Lines:number|null}} caps
  * @returns {{overBudget:boolean, anyDeclared:boolean, heading:string|null, details:string[]}}
@@ -156,7 +174,10 @@ export function judgeBudget(receipt, caps) {
   const details = [];
   let anyOver = false;
   let anyWithin = false;
+  let anyIncomplete = false;
   let anyDeclared = false;
+  const incomplete = coverageIncomplete(receipt);
+  const suffix = coverageSuffix(receipt);
 
   if (caps.maxCostUsd !== null) {
     anyDeclared = true;
@@ -165,6 +186,9 @@ export function judgeBudget(receipt, caps) {
     } else if (receipt.costUsd > caps.maxCostUsd) {
       anyOver = true;
       details.push(`cost ${usd(receipt.costUsd)} is over the ${usd(caps.maxCostUsd)} cap`);
+    } else if (incomplete) {
+      anyIncomplete = true;
+      details.push(`cost ${usd(receipt.costUsd)} is within the ${usd(caps.maxCostUsd)} cap${suffix}`);
     } else {
       anyWithin = true;
       details.push(`cost ${usd(receipt.costUsd)} is within the ${usd(caps.maxCostUsd)} cap`);
@@ -178,13 +202,19 @@ export function judgeBudget(receipt, caps) {
     } else if (receipt.costPer100Lines > caps.maxCostPer100Lines) {
       anyOver = true;
       details.push(`${usd(receipt.costPer100Lines)} per 100 lines is over the ${usd(caps.maxCostPer100Lines)} cap`);
+    } else if (incomplete) {
+      anyIncomplete = true;
+      details.push(`${usd(receipt.costPer100Lines)} per 100 lines is within the ${usd(caps.maxCostPer100Lines)} cap${suffix}`);
     } else {
       anyWithin = true;
       details.push(`${usd(receipt.costPer100Lines)} per 100 lines is within the ${usd(caps.maxCostPer100Lines)} cap`);
     }
   }
 
-  const heading = anyOver ? 'Over budget' : anyWithin ? 'Within budget' : anyDeclared ? 'Budget cap not evaluated' : null;
+  const heading = anyOver ? 'Over budget'
+    : anyIncomplete ? 'Budget cap not fully evaluated'
+      : anyWithin ? 'Within budget'
+        : anyDeclared ? 'Budget cap not evaluated' : null;
   return { overBudget: anyOver, anyDeclared, heading, details };
 }
 
