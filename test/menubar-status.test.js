@@ -1,4 +1,5 @@
 import test from 'node:test';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const nativeStatus = fileURLToPath(new URL('../menubar/TokenFlow/StatusPresentation.swift', import.meta.url));
+
+// The formatter already existed. The regression was in the popover's choice of label.
+test('Windows & totals uses compact tokens for recorded lifetime usage and exposes the full value', () => {
+  const source = fs.readFileSync(new URL('../menubar/TokenFlow/main.swift', import.meta.url), 'utf8');
+  assert.match(source, /LifetimeCard\(slice: s\?\.usage\?\["allTime"\]/);
+  const card = source.split('private struct LifetimeCard: View')[1].split('private var detail')[0];
+  assert.match(card, /Text\(compactTokens\(count\)\)/);
+  assert.match(card, /\.help\(exact\)/);
+  assert.match(card, /\.accessibilityValue\(Text\(exact\)\)/);
+});
 
 test('native status presentation ages live data and does not infer enforcement or unknown usage', {
   skip: process.platform !== 'darwin' && 'requires the native Swift toolchain',
@@ -24,6 +35,18 @@ precondition(StatusPresentation.lifetimeTitle(243_000_000_000, demo: false, stal
 precondition(StatusPresentation.lifetimeTitle(243_372_000_000, demo: false, stale: false) == "243.37B total")
 precondition(StatusPresentation.lifetimeTitle(2_500_000_000_000, demo: true, stale: true) == "Demo 2.5T total · stale")
 precondition(compactTokens(243_372_000_000) == "243B")
+
+// Same default precision as the Week and Month cards, including unit boundaries.
+precondition(compactTokens(0) == "0")
+precondition(compactTokens(999_400) == "999K")
+precondition(compactTokens(1_000_000) == "1M")
+precondition(compactTokens(1_236_000) == "1.24M")
+precondition(compactTokens(12_360_000) == "12.4M")
+precondition(compactTokens(999_400_000) == "999M")
+precondition(compactTokens(1_000_000_000) == "1B")
+precondition(compactTokens(7_891_234_567) == "7.89B")
+precondition(compactTokens(999_400_000_000) == "999B")
+precondition(compactTokens(1_000_000_000_000) == "1T")
 
 let stamp = "2026-01-01T00:00:00.000Z"
 let refresh = parseISO(stamp)!
@@ -55,7 +78,9 @@ precondition(StatusPresentation.pricingCoverageLabel(0.5) == "50% priced")
 precondition(StatusPresentation.pricingCoverageLabel(0.999) == "99% priced")
 `);
     execFileSync('swiftc', [nativeStatus, main, '-o', verify], { timeout: 120000 });
-    execFileSync(verify, [], { timeout: 10000 });
+    for (const locale of ['en_US', 'de_DE']) {
+      execFileSync(verify, ['-AppleLocale', locale], { timeout: 10000 });
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
