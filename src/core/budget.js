@@ -51,9 +51,10 @@ const STATE_FILE = () => {
  *   reason?: string,
  *   requests?: number|null,
  *   pricedRequests?: number|null,
- *   unpricedRequests?: number,
- *   priceCoverage?: number|null,
- * }} BudgetState
+   *   unpricedRequests?: number,
+   *   priceCoverage?: number|null,
+   *   costMeasured?: number|null,
+   * }} BudgetState
  */
 
 /**
@@ -71,11 +72,13 @@ export function computeBudgetState(status, budget, today) {
   const spent = mtd.cost ?? null;                    // estimated; measured kept separate
   const monthKey = today.slice(0, 7);
   const coverage = monthCoverage(mtd);
+  const measured = typeof mtd.costMeasured === 'number' ? mtd.costMeasured : null;
+  const measuredNote = measured != null ? ` Measured cost ${fmt(measured)} is separate and is not in estimated spend.` : '';
 
   if (spent == null) {
     return {
       state: 'unknown', monthKey, spent: null, budget: budget.monthly,
-      ...coverage,
+      ...coverage, costMeasured: measured,
       reason: 'no priced usage yet this month',
     };
   }
@@ -89,7 +92,7 @@ export function computeBudgetState(status, budget, today) {
     return {
       state: 'over_budget_actual', monthKey,
       spent, budget: budget.monthly,
-      ...coverage,
+      ...coverage, costMeasured: measured,
       message: `Month-to-date spend ${fmt(spent)} has reached your ${fmt(budget.monthly)} budget.`,
     };
   }
@@ -103,7 +106,7 @@ export function computeBudgetState(status, budget, today) {
     return {
       state: 'over_budget_projected', monthKey,
       spent, projected, budget: budget.monthly,
-      ...coverage,
+      ...coverage, costMeasured: measured,
       message: `Projected month-end spend ${fmt(projected)} exceeds your ${fmt(budget.monthly)} budget (projection, not an actual charge).`,
     };
   }
@@ -112,7 +115,7 @@ export function computeBudgetState(status, budget, today) {
     return {
       state: 'unknown', monthKey,
       spent, budget: budget.monthly,
-      ...coverage,
+      ...coverage, costMeasured: measured,
       reason: 'not enough history this month for a forecast',
     };
   }
@@ -120,12 +123,12 @@ export function computeBudgetState(status, budget, today) {
   const pct = projected / budget.monthly;
   if (pct >= warnPct) {
     const coverageNote = coverage.unpricedRequests > 0
-      ? ` Price coverage is incomplete (${coverage.unpricedRequests} unpriced request(s)); missing cost can only raise this projection.`
+      ? ` Estimated coverage is incomplete (${coverage.unpricedRequests} request(s) not included in estimated spend); missing cost can only raise this projection.${measuredNote}`
       : '';
     return {
       state: 'approaching', monthKey,
       spent, projected, budget: budget.monthly,
-      ...coverage,
+      ...coverage, costMeasured: measured,
       message: `Projected month-end spend ${fmt(projected)} is ${Math.round(pct * 100)}% of your ${fmt(budget.monthly)} budget.${coverageNote}`,
     };
   }
@@ -135,11 +138,11 @@ export function computeBudgetState(status, budget, today) {
     return {
       state: 'unknown', monthKey,
       spent, projected, budget: budget.monthly,
-      ...coverage,
-      reason: `${coverage.unpricedRequests} request(s) this month have no configured price, so spend against the cap is incomplete`,
+      ...coverage, costMeasured: measured,
+      reason: `${coverage.unpricedRequests} request(s) this month are not included in estimated spend, so spend against the cap is incomplete.${measuredNote}`,
     };
   }
-  return { state: 'safe', monthKey, spent, projected, budget: budget.monthly, ...coverage };
+  return { state: 'safe', monthKey, spent, projected, budget: budget.monthly, costMeasured: measured, ...coverage };
 }
 
 /**

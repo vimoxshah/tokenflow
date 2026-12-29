@@ -182,6 +182,33 @@ test('a scoped --full re-ingest is idempotent and leaves other sources alone', a
   });
 });
 
+test('refresh --provider keeps errors for providers that were not refreshed', async () => {
+  await withHome(async (dir, m) => {
+    const fileA = path.join(dir, 'a.jsonl');
+    const fileB = path.join(dir, 'b.jsonl');
+    fs.writeFileSync(fileA, JSON.stringify({ ts: '2026-08-01T10:00:00Z', in: 10, out: 5, cr: 0, s: 'a1', id: 'a1' }) + '\n');
+    fs.writeFileSync(fileB, JSON.stringify({ ts: '2026-08-01T10:00:00Z', in: 70, out: 5, cr: 0, s: 'b1', id: 'b1' }) + '\n');
+    const pa = makeProvider(m.registry.createProvider, fileA, 'src-a');
+    const pb = makeProvider(m.registry.createProvider, fileB, 'src-b');
+    const wrap = (p) => ({ ...p, ingestFile: (ref, c, emit) => p.ingestFile({ ...ref, _readLines: m.jsonl }, c, emit) });
+    const reg = [wrap(pa), wrap(pb)];
+    const config = { providers: ['src-a', 'src-b'] };
+
+    await m.ingest.refresh({ registry: reg, providers: ['src-a', 'src-b'], config });
+    const store = new m.store.Store();
+    store.state.lastRefreshErrors = [
+      { id: 'src-b', status: 'error', measurement: 'primary' },
+      { id: 'gone', status: 'error', measurement: 'primary' },
+    ];
+    store.saveState();
+
+    await m.ingest.refresh({ registry: reg, providers: ['src-a'], config });
+    const after = new m.store.Store();
+    const ids = (after.state.lastRefreshErrors || []).map((e) => e.id);
+    assert.deepEqual(ids, ['src-b'], 'a scoped refresh must keep the other enabled provider error and drop a removed one');
+  });
+});
+
 test('scoped --full resets fetch adapter tails without changing another source', { skip: !sqliteAvailable() }, async () => {
   await withHome(async (dir, m) => {
     const { DatabaseSync } = await import('node:sqlite');

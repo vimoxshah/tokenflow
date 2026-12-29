@@ -230,7 +230,12 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
 
 function applyIncompleteRefresh(evaluated, incomplete, monthlyUsd) {
   if (!incomplete) return evaluated;
-  if (evaluated.state === 'over' || evaluated.state === 'warn') return evaluated;
+  if (evaluated.state === 'over' || evaluated.state === 'warn') {
+    return {
+      ...evaluated,
+      note: evaluated.note ? `${evaluated.note}; ${incomplete}` : incomplete,
+    };
+  }
   if (typeof evaluated.spentUsd === 'number' && evaluated.spentUsd >= monthlyUsd) return evaluated;
   return {
     ...evaluated,

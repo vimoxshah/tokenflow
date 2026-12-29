@@ -54,7 +54,7 @@ test('budget honesty: partial price coverage under the cap is unknown, not safe'
   assert.equal(s.spent, 10);
   assert.equal(s.unpricedRequests, 10);
   assert.equal(s.priceCoverage, 0.5);
-  assert.match(s.reason, /no configured price/);
+  assert.match(s.reason, /not included in estimated spend/);
 });
 
 test('budget honesty: priced spend already over the cap stays over with unpriced requests', () => {

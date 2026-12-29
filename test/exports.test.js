@@ -461,6 +461,7 @@ test('evaluateScopedBudgets: a refresh error keeps a justified warn', () => {
   const rows = evaluateScopedBudgets({ config, store, now });
   assert.equal(rows[0].state, 'warn');
   assert.equal(rows[0].spentUsd, 85);
+  assert.match(rows[0].note, /source errors/);
 });
 
 test('evaluateScopedBudgets: an error from a provider no longer enabled is ignored', () => {
