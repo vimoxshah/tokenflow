@@ -51,10 +51,11 @@ Two honesty rules carry through from the rest of TokenFlow. Estimated cost (this
 machine's price table) and measured cost (what a gateway billed) are reported
 separately and never added together. A missing number is `null`, never `0`, so
 an agent cannot read "not known" as "free". `tokenflow_budget` follows the same
-rule: `spentUsd` is the priced sum, `priceCoverage` says how much of the month
-that covers. If some usage requests have no configured price, `state` is
-never `safe`; approaching and over states still fire when the priced data
-already justifies them.
+rule: `spentUsd` is the priced sum, `costMeasured` is gateway-billed spend
+kept separate from that estimate, and `priceCoverage` says how much of the
+month estimated spend covers. If some usage requests have no configured
+price, `state` is never `safe`; approaching and over states still fire when
+the priced data already justifies them.
 
 A tool that fails returns `isError: true` with a message rather than a JSON-RPC
 error, which is what the protocol asks for: a model can only correct a mistake

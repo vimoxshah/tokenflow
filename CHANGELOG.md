@@ -3,6 +3,24 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- The GitHub Action exposes a `price-coverage` output (the receipt's priced-turn
+  share, or empty when coverage is unknown or no usable receipt was found).
+  `min-price-coverage` and `receipt.minPriceCoverage` can fail the Action job
+  or the GitHub App check when coverage is below that floor. Both stay off by
+  default, so incomplete coverage still reports without failing a required
+  check. An invalid declared floor fails visibly instead of turning the gate
+  off. Quoted values such as `"0.9"` are accepted.
+
+### Fixed
+
+- A month whose spend is measured rather than estimated no longer reports
+  "no priced usage yet this month".
+- `tokenflow_budget` now includes `costMeasured` beside estimated `spentUsd`.
+
 ## 1.4.6
 
 ### Added

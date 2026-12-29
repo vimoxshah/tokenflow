@@ -26,17 +26,23 @@ inputs:
     required: false
     default: ''
   fail-on-over-budget:
-    description: 'When a declared cap is exceeded, fail the job (exit code 1) instead of only reporting it.'
+    description: 'When a declared cap is exceeded, fail the job (exit code 1) instead of only reporting it. Does not disable min-price-coverage.'
     required: false
     default: 'true'
+  min-price-coverage:
+    description: 'Fail the job when receipt coverage is below this fraction (0-1, matching receipt.coverage). Empty means: read receipt.minPriceCoverage from policy-file, and if that is also unset, keep today''s default of reporting incomplete coverage without failing. A non-empty invalid value fails the job and does not fall through to the policy file.'
+    required: false
+    default: ''
   policy-file:
-    description: 'Path, relative to the checkout, to a policy file declaring receipt.maxCostUsd / receipt.maxCostPer100Lines. Read only when the matching input above is empty. A missing or malformed file means no cap.'
+    description: 'Path, relative to the checkout, to a policy file declaring receipt.maxCostUsd / receipt.maxCostPer100Lines / receipt.minPriceCoverage. Read only when the matching input above is empty. A missing or malformed file means no cap or coverage floor.'
     required: false
     default: '.tokenflow/policy.yaml'
 
 outputs:
   cost-usd:
     description: 'The receipt costUsd used for the budget check, or empty when the receipt has no priced turns.'
+  price-coverage:
+    description: 'The receipt coverage as a fraction of turns priced (0-1), or empty when the receipt does not report coverage or no usable receipt was found. Never coerced to 0.'
   over-budget:
     description: '"true" when any declared cap was exceeded, else "false".'
   verdict:

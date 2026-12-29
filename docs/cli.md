@@ -261,8 +261,10 @@ tokenflow budget               # current state: safe / approaching / over_budget
 ```
 
 `unknown` means the verdict cannot be proved: too little history to project,
-no priced usage yet, or some usage requests this month have no configured
-price and the priced projection is still under the warn line. If the priced
+no estimated spend yet, or some usage requests this month have no configured
+price and the priced projection is still under the warn line. A month whose
+spend is measured rather than estimated is unknown for estimated spend, and
+the reason names the measured figure separately. If the priced
 projection already approaches or exceeds the cap, that warning still fires
 and coverage is shown beside it. Priced spend is still shown; unpriced
 requests are excluded from it, never counted as `$0`. Activity-only records

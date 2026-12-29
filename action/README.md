@@ -43,6 +43,7 @@ jobs:
           max-usd: '50'                          # optional: fail the job over this cap
           max-usd-per-100-lines: '5'             # optional: fail the job over this cap
           fail-on-over-budget: 'true'            # default
+          min-price-coverage: ''                 # default: do not fail on thin coverage
           policy-file: '.tokenflow/policy.yaml'  # default
 ```
 
@@ -55,14 +56,16 @@ jobs:
 | `comment-marker` | `<!-- tokenflow-receipt -->` | Identifies the action's own comment so a later push updates it in place instead of piling up a new one. |
 | `max-usd` | *(empty)* | Cap on `receipt.costUsd`, in US dollars. Empty reads the cap from `policy-file` instead. |
 | `max-usd-per-100-lines` | *(empty)* | Cap on `receipt.costPer100Lines`, in US dollars. Empty reads the cap from `policy-file` instead. Only ever evaluated on a receipt with a matched pull request (`tokenflow receipt --gh`); a hook-written receipt has no `costPer100Lines` to compare and this cap is reported "not evaluated" instead of guessed. |
-| `fail-on-over-budget` | `true` | When a declared cap is exceeded, print `::error::` and fail the job (`exitCode = 1`) instead of only reporting it in the comment. |
-| `policy-file` | `.tokenflow/policy.yaml` | Path, relative to the checkout, to a policy file declaring `receipt.maxCostUsd` / `receipt.maxCostPer100Lines`. Read only for whichever of `max-usd` / `max-usd-per-100-lines` is left empty. A missing or malformed file means no cap from this source, never a crash. |
+| `fail-on-over-budget` | `true` | When a declared cap is exceeded, print `::error::` and fail the job (`exitCode = 1`) instead of only reporting it in the comment. This flag does **not** disable `min-price-coverage`: a declared coverage floor still fails the job when it is set. |
+| `min-price-coverage` | *(empty)* | Fail the job when `receipt.coverage` is below this fraction (`0.9` means 90% of turns priced; a quoted `"0.9"` is accepted). Empty reads `receipt.minPriceCoverage` from `policy-file`. If both are unset, incomplete coverage is reported and the job still exits 0, matching previous behaviour. A non-empty invalid value (`90`, `90%`, `0`, `>1`, or a typo) fails the job and does not fall through to the policy file. Unknown coverage cannot prove a declared floor and is never treated as `0`. A missing or invalid receipt is not judged against the floor; the action still exits 0. |
+| `policy-file` | `.tokenflow/policy.yaml` | Path, relative to the checkout, to a policy file declaring `receipt.maxCostUsd` / `receipt.maxCostPer100Lines` / `receipt.minPriceCoverage`. Read only for whichever of `max-usd` / `max-usd-per-100-lines` / `min-price-coverage` is left empty. A missing or malformed file means no cap or coverage floor from this source, never a crash. A declared `minPriceCoverage` that is not a fraction in `(0, 1]` fails the job. |
 
 ## Outputs
 
 | Output | Meaning |
 |---|---|
 | `cost-usd` | The receipt's `costUsd` used for the budget check, or empty when the receipt has no priced turns. |
+| `price-coverage` | The receipt's `coverage` as a fraction of turns priced (`0.1` = 10%), or empty when the receipt does not report coverage or no usable receipt was found. Never coerced to `0`. A later step can gate on this even when `min-price-coverage` is left unset. |
 | `over-budget` | `"true"` when any declared cap was exceeded, else `"false"`. |
 | `verdict` | The budget verdict as one line of text: also the first line the comment adds above the receipt table, and what `$GITHUB_STEP_SUMMARY` carries when that env var is set. |
 
@@ -77,9 +80,14 @@ under the cap, or `**Budget cap not evaluated**` when the declared cap has nothi
 receipt to compare against (rather than guessing a pass). Partial price coverage is not a
 pass: the priced sum can still prove an overage, but it cannot prove "Within budget". The
 job still exits 0 in that case unless `fail-on-over-budget` fires on a priced sum already
-over the cap. The GitHub App reports the same incomplete coverage as a `neutral` check. A
-cap is exceeded only when the measured value is strictly greater than it; equal to the cap
-is within budget when every turn was priced.
+over the cap, or `min-price-coverage` is set and coverage is below that floor.
+`fail-on-over-budget: false` does not disable the coverage floor. An invalid declared floor
+fails the job rather than turning the gate off. A missing or invalid receipt is not caught
+by the floor: the action logs one line, writes an empty `price-coverage` output, and exits 0.
+The `price-coverage` output is always written so a later workflow step can apply its own
+threshold. The GitHub App reports the same incomplete coverage as a `neutral` check unless
+`receipt.minPriceCoverage` is declared. A cap is exceeded only when the measured value is
+strictly greater than it; equal to the cap is within budget when every turn was priced.
 
 ## Notes on permissions
 
