@@ -451,6 +451,32 @@ test('evaluateScopedBudgets: last refresh source errors keep an under-cap row fr
   assert.match(rows[0].note, /source errors/);
 });
 
+test('evaluateScopedBudgets: a refresh error keeps a justified warn', () => {
+  const now = new Date('2026-08-24T00:00:00.000Z');
+  const records = [encRec({ rp: 'demo-repo', co: 85, d: '2026-08-05' })];
+  const store = fakeStore(records, 'refresh-warn-test');
+  store.state.lastRefreshErrors = [{ id: 'generic', status: 'error' }];
+  const config = { budgets: [{ id: 'total-cap', scope: 'total', monthlyUsd: 100, warnAt: 0.8 }] };
+
+  const rows = evaluateScopedBudgets({ config, store, now });
+  assert.equal(rows[0].state, 'warn');
+  assert.equal(rows[0].spentUsd, 85);
+});
+
+test('evaluateScopedBudgets: an error from a provider no longer enabled is ignored', () => {
+  const now = new Date('2026-08-24T00:00:00.000Z');
+  const records = [encRec({ rp: 'demo-repo', co: 10, d: '2026-08-05' })];
+  const store = fakeStore(records, 'removed-provider-error-test');
+  store.state.lastRefreshErrors = [{ id: 'hermes', status: 'error', measurement: 'primary' }];
+  const config = {
+    providers: ['generic'],
+    budgets: [{ id: 'total-cap', scope: 'total', monthlyUsd: 100 }],
+  };
+
+  const rows = evaluateScopedBudgets({ config, store, now });
+  assert.equal(rows[0].state, 'ok');
+});
+
 test('evaluateScopedBudgets: an activity-only source error does not pin token budgets at unknown', () => {
   const now = new Date('2026-08-24T00:00:00.000Z');
   const records = [encRec({ rp: 'demo-repo', co: 10, d: '2026-08-05' })];

@@ -494,6 +494,11 @@ test('judgeBudget: 99.5% coverage is not labelled 100% priced', () => {
   assert.equal(budget.heading, 'Budget cap not fully evaluated');
   assert.match(budget.details.join(' '), /99\.5% priced/);
   assert.doesNotMatch(budget.details.join(' '), /100% priced/);
+  const tighter = judgeBudget(
+    { costUsd: 1, coverage: 0.9996, costPer100Lines: null },
+    { maxCostUsd: 5, maxCostPer100Lines: null },
+  );
+  assert.doesNotMatch(tighter.details.join(' '), /100(\.0+)?% priced/);
 });
 
 test('judgeBudget: priced spend over the cap stays over even with partial coverage', () => {

@@ -112,20 +112,22 @@ function unknownRow(b, note) {
 
 const ACTIVITY_SOURCES = new Set(['git', 'cursor', 'cline']);
 
-function usageRefreshErrors(store) {
+function usageRefreshErrors(store, config) {
   const errors = store?.state?.lastRefreshErrors;
   if (!Array.isArray(errors) || !errors.length) return [];
+  const enabled = Array.isArray(config?.providers) && config.providers.length ? new Set(config.providers) : null;
   return errors.filter((e) => {
     if (!e) return false;
+    if (enabled && e.id && !enabled.has(e.id)) return false;
     if (e.measurement === 'activity') return false;
     if (!e.measurement && ACTIVITY_SOURCES.has(e.id)) return false;
     return true;
   });
 }
 
-function refreshIncomplete(store) {
+function refreshIncomplete(store, config) {
   if (!store?.state?.lastRefresh) return 'store has not been refreshed';
-  const errors = usageRefreshErrors(store);
+  const errors = usageRefreshErrors(store, config);
   if (errors.length) {
     const ids = errors.map((e) => e.id || e.status).filter(Boolean).join(', ');
     return ids ? `last refresh recorded source errors (${ids})` : 'last refresh recorded source errors';
@@ -145,7 +147,7 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
   if (!valid.length) return [];
 
   const st = store || new Store();
-  const incomplete = refreshIncomplete(st);
+  const incomplete = refreshIncomplete(st, cfg);
   const neverRefreshed = !st.state?.lastRefresh;
 
   const { from, to } = monthWindow(now);
@@ -228,7 +230,7 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
 
 function applyIncompleteRefresh(evaluated, incomplete, monthlyUsd) {
   if (!incomplete) return evaluated;
-  if (evaluated.state === 'over') return evaluated;
+  if (evaluated.state === 'over' || evaluated.state === 'warn') return evaluated;
   if (typeof evaluated.spentUsd === 'number' && evaluated.spentUsd >= monthlyUsd) return evaluated;
   return {
     ...evaluated,

@@ -151,7 +151,15 @@ function receiptCoverage(receipt) {
 function coveragePctLabel(coverage) {
   const pct = coverage * 100;
   const rounded = Math.round(pct);
-  if (rounded >= 100 && coverage < 1) return pct.toFixed(1);
+  if (coverage < 1 && rounded >= 100) {
+    let digits = 1;
+    let label = pct.toFixed(digits);
+    while (Number(label) >= 100 && digits < 4) {
+      digits += 1;
+      label = pct.toFixed(digits);
+    }
+    return label;
+  }
   return String(rounded);
 }
 

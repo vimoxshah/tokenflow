@@ -35,8 +35,9 @@ On `pull_request` (`opened`, `synchronize`, `reopened`) and on a `push` to
 | Situation | Check run conclusion |
 | --- | --- |
 | No receipt note on the head sha yet | `neutral` |
-| Receipt found, no cap declared or within every declared cap, every turn priced | `success` |
-| Receipt found, priced spend within the cap, but coverage is partial, missing, or zero | `neutral` |
+| Receipt found, no cap declared | `success` |
+| Receipt found, within every declared cap, every turn priced | `success` |
+| Receipt found, a declared cost cap, and coverage partial, missing, or zero | `neutral` |
 | Receipt found and over a cap in `.tokenflow/policy.yaml` | `failure` |
 
 A pull request opened before its note is pushed gets a `neutral` check

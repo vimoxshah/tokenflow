@@ -364,7 +364,7 @@ function toolBudget() {
       message: 'No monthly budget is configured. Set one with: tokenflow budget --set 200',
     };
   }
-  const { status } = currentStatus({ config });
+  const { status } = currentStatus({ config, requireCoverage: true });
   const today = new Date().toISOString().slice(0, 10);
   const st = computeBudgetState(status, { monthly: budget.monthly, warnAtPct: budget.warnAtPct }, today);
   const base = {

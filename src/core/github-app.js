@@ -519,7 +519,16 @@ export function evaluateCap({ receipt, cap }) {
   const coveragePct = coverage === null ? null : (() => {
     const pct = coverage * 100;
     const rounded = Math.round(pct);
-    return rounded >= 100 && coverage < 1 ? pct.toFixed(1) : String(rounded);
+    if (coverage < 1 && rounded >= 100) {
+      let digits = 1;
+      let label = pct.toFixed(digits);
+      while (Number(label) >= 100 && digits < 4) {
+        digits += 1;
+        label = pct.toFixed(digits);
+      }
+      return label;
+    }
+    return String(rounded);
   })();
   const pricedOnly = incomplete
     ? (coveragePct === null ? ' on priced turns only (coverage unknown)' : ` on priced turns only (${coveragePct}% priced)`)

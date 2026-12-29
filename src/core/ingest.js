@@ -339,8 +339,9 @@ export async function refresh(opt = {}) {
   // normally absent. A scoped refresh updates only the providers it ran, so
   // errors from adapters that were not in this pass stay on the list.
   const refreshed = new Set(report.providers.map((p) => p.id));
+  const enabled = new Set(wanted);
   const kept = (Array.isArray(store.state.lastRefreshErrors) ? store.state.lastRefreshErrors : [])
-    .filter((e) => e && e.id && !refreshed.has(e.id));
+    .filter((e) => e && e.id && enabled.has(e.id) && !refreshed.has(e.id));
   const now = report.providers
     .filter((p) => p.status === 'error' || p.status === 'detect-error' || p.status === 'partial')
     .map((p) => {

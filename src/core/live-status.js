@@ -59,23 +59,21 @@ function usageSlice(m, extra = {}) {
 }
 
 /**
- * Price coverage for usage the budget is expected to price: primary records
- * only. Activity-only rows (git commits, Cursor edits, Cline sessions) are
- * not usage. A primary record with a stored cost — estimated or measured —
- * counts as priced.
+ * Price coverage for the estimated monthly spend figure. Only primary cube
+ * rows in the local-date window count. Activity is excluded. A request is
+ * priced only when it contributed to estimated cost (`costReq`); a measured
+ * cost is a different number and is not treated as estimated coverage.
+ * The cube is already in memory, so this stays cheap and still works when
+ * `store.keepRaw` is false.
+ * @param {ReturnType<typeof indexCube>} ix
  * @param {string} from YYYY-MM-DD
  * @param {string} to YYYY-MM-DD
+ * @param {boolean} includeOverlay
  */
-function primaryPriceCoverage(from, to) {
-  const store = new Store();
-  let requests = 0;
-  let pricedRequests = 0;
-  store.scanRecords((o) => {
-    if (o.ms !== MEASUREMENT.PRIMARY) return;
-    if (o.d < from || o.d > to) return;
-    requests += 1;
-    if (o.co !== null && o.co !== undefined) pricedRequests += 1;
-  });
+function primaryPriceCoverage(ix, from, to, includeOverlay) {
+  const m = finalize(sumRows(filterCube(ix, { from, to, includeOverlay, includeActivity: false }), ix));
+  const requests = m.req || 0;
+  const pricedRequests = m.costReq || 0;
   const unpricedRequests = Math.max(0, requests - pricedRequests);
   return {
     pricedRequests,
@@ -281,7 +279,7 @@ export function buildLiveStatus(opt = {}) {
       today: usageSlice(todayM, { date: today, sessions: filterSessions(b.sessions, { from: today, to: today, includeOverlay }).length }),
       yesterday: usageSlice(yesterdayM, { date: yesterday }),
       weekToDate: usageSlice(wtdM),
-      monthToDate: usageSlice(mtdM, primaryPriceCoverage(`${today.slice(0, 7)}-01`, today)),
+      monthToDate: usageSlice(mtdM, primaryPriceCoverage(ix, `${today.slice(0, 7)}-01`, today, includeOverlay)),
       allTime: {
         tokens: { total: reported ? all.total : null },
         from: v.range.from, to: v.range.to, includeOverlay,
@@ -602,9 +600,10 @@ export function currentStatus(opt = {}) {
     const age = Date.now() - new Date(cached.generatedAt).getTime();
     const mtd = cached.usage?.monthToDate;
     const hasCoverage = mtd && typeof mtd.pricedRequests === 'number' && typeof mtd.unpricedRequests === 'number';
-    // An older watcher snapshot has no coverage fields. Using it would make
-    // every request look unpriced, so rebuild instead.
-    if (age <= maxAgeMs && (mtd == null || hasCoverage)) {
+    // Budget callers cannot use an older watcher snapshot that lacks coverage
+    // fields: every request would look unpriced. Other surfaces keep the cache.
+    const coverageOk = !opt.requireCoverage || mtd == null || hasCoverage;
+    if (age <= maxAgeMs && coverageOk) {
       return { status: withComputedFreshness(cached), fromWatch: true };
     }
   }

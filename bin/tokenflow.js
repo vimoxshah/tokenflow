@@ -1384,7 +1384,7 @@ async function cmdBudget() {
   const { currentStatus } = await import('../src/core/live-status.js');
   const { computeBudgetState, shouldAlert } = await import('../src/core/budget.js');
   const { notify } = await import('../src/core/notify.js');
-  const { status } = currentStatus();
+  const { status } = currentStatus({ requireCoverage: true });
   const today = new Date().toISOString().slice(0, 10);
 
   const st = computeBudgetState(status, { monthly: budget.monthly, warnAtPct: budget.warnAtPct }, today);
