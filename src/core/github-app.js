@@ -20,7 +20,9 @@
  *      marker the Action uses, rendered by the same renderer;
  *   4. upsert ONE "TokenFlow spend" check run: neutral while no receipt has
  *      landed, failure when the repo's own `.tokenflow/policy.yaml` declares
- *      a cap the receipt is over, success otherwise.
+ *      a cap the receipt is over, failure when `receipt.minPriceCoverage` is
+ *      declared and the receipt's coverage is below that floor, success
+ *      otherwise. Incomplete coverage with no floor stays `neutral`.
  *
  * Two deliveries for the same pull request routinely overlap, because the
  * pre-push hook pushes the branch and then pushes `refs/notes/<ref>` as a
@@ -359,28 +361,44 @@ function positiveNumber(v) {
 }
 
 /**
+ * A coverage floor as a fraction in (0, 1], matching `receipt.coverage`.
+ * Mirrors the Action's reader so a floor written as `"0.5"` means the same
+ * thing on both paths. Anything else means the floor is off.
+ */
+function coverageFraction(v) {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
+  if (typeof v !== 'string' || v.trim() === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : null;
+}
+
+/**
  * The repository's own receipt caps, read from `.tokenflow/policy.yaml` at
  * `ref` through the Contents API.
  *
  * The caps live in a top-level `receipt:` block, NOT in `guard:` — `guard:`
  * holds the five per-session live thresholds and `src/core/policy.js` reports
  * any other key there as an error, so a whole-receipt cap declared there
- * would make every clone complain. `receipt.maxCostUsd` and
- * `receipt.maxCostPer100Lines` are the same two names `RECEIPT_KEYS` in
- * `src/core/policy.js` and `readPolicyCaps()` in `action/index.js` already
- * read, so one committed file drives the hook, the Action and this receiver.
+ * would make every clone complain. `receipt.maxCostUsd`,
+ * `receipt.maxCostPer100Lines` and `receipt.minPriceCoverage` are the same
+ * names `RECEIPT_KEYS` in `src/core/policy.js` and `readPolicyCaps()` in
+ * `action/index.js` already read, so one committed file drives the hook,
+ * the Action and this receiver.
  *
  *     receipt:
  *       maxCostUsd: 25
  *       maxCostPer100Lines: 4
+ *       minPriceCoverage: 0.9
  *
  * A missing, unreadable or malformed file means no cap, never a failed
  * check — the same posture `loadRepoPolicy` takes toward a broken policy.
+ * `minPriceCoverage` is off unless declared: incomplete coverage then stays
+ * `neutral`, matching the previous default.
  * @param {{apiUrl?:string, token:string, owner:string, repo:string, ref?:string|null, fetchImpl?:typeof fetch}} opt
- * @returns {Promise<{maxCostUsd:number|null, maxCostPer100Lines:number|null}>}
+ * @returns {Promise<{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage:number|null}>}
  */
 export async function readRepoCap({ apiUrl = DEFAULT_API_URL, token, owner, repo, ref = null, fetchImpl = fetch }) {
-  const none = { maxCostUsd: null, maxCostPer100Lines: null };
+  const none = { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null };
   const url = `${repoBase(apiUrl, owner, repo)}/contents/${POLICY_PATH}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`;
 
   let file;
@@ -402,6 +420,7 @@ export async function readRepoCap({ apiUrl = DEFAULT_API_URL, token, owner, repo
   return {
     maxCostUsd: positiveNumber(receipt.maxCostUsd),
     maxCostPer100Lines: positiveNumber(receipt.maxCostPer100Lines),
+    minPriceCoverage: coverageFraction(receipt.minPriceCoverage),
   };
 }
 
@@ -506,7 +525,10 @@ const money = (v) => usd(v, 'not priced');
  * null tests are written differently — this one also rejects a non-finite
  * number — but `validateReceiptV0` refuses a NaN cost, so no receipt can
  * reach here and be judged differently.)
- * @param {{receipt:object, cap:{maxCostUsd:number|null, maxCostPer100Lines:number|null}}} opt
+ * When `cap.minPriceCoverage` is set, coverage below that floor is a failure
+ * rather than `neutral`. Unknown coverage cannot prove the floor and is not
+ * treated as 0. With the floor unset, incomplete coverage stays `neutral`.
+ * @param {{receipt:object, cap:{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage?:number|null}}} opt
  * @returns {{conclusion:'success'|'failure'|'neutral', output:{title:string, summary:string}, breaches:string[], details:string[]}}
  */
 export function evaluateCap({ receipt, cap }) {
@@ -515,21 +537,11 @@ export function evaluateCap({ receipt, cap }) {
   const cost = typeof receipt.costUsd === 'number' && Number.isFinite(receipt.costUsd) ? receipt.costUsd : null;
   const per100 = typeof receipt.costPer100Lines === 'number' && Number.isFinite(receipt.costPer100Lines) ? receipt.costPer100Lines : null;
   const coverage = typeof receipt.coverage === 'number' && Number.isFinite(receipt.coverage) ? receipt.coverage : null;
+  const minPriceCoverage = coverageFraction(cap.minPriceCoverage);
   const incomplete = coverage === null ? cost !== null : coverage < 1;
-  const coveragePct = coverage === null ? null : (() => {
-    const pct = coverage * 100;
-    const rounded = Math.round(pct);
-    if (coverage < 1 && rounded >= 100) {
-      let digits = 1;
-      let label = pct.toFixed(digits);
-      while (Number(label) >= 100 && digits < 4) {
-        digits += 1;
-        label = pct.toFixed(digits);
-      }
-      return label;
-    }
-    return String(rounded);
-  })();
+  const belowMin = minPriceCoverage !== null && (coverage === null || coverage < minPriceCoverage);
+  const coveragePct = coverage === null ? null : coveragePctLabel(coverage);
+  const minCoveragePct = minPriceCoverage === null ? null : coveragePctLabel(minPriceCoverage);
   const pricedOnly = incomplete
     ? (coveragePct === null ? ' on priced turns only (coverage unknown)' : ` on priced turns only (${coveragePct}% priced)`)
     : '';
@@ -569,26 +581,52 @@ export function evaluateCap({ receipt, cap }) {
       ? 'Price coverage is unknown; unpriced turns are excluded from the estimate.'
       : `Price coverage is ${coveragePct}% of turns; unpriced turns are excluded from the estimate.`);
   }
+  if (belowMin) {
+    breaches.push(coverage === null
+      ? `Price coverage is unknown, so the ${minCoveragePct}% \`receipt.minPriceCoverage\` floor in \`${POLICY_PATH}\` cannot be proved.`
+      : `Price coverage is ${coveragePct}% of turns, below the ${minCoveragePct}% \`receipt.minPriceCoverage\` floor in \`${POLICY_PATH}\`.`);
+  }
   if (per100 !== null) lines.push(`That is ${money(per100)} per 100 changed lines.`);
   if (breaches.length || details.length) lines.push('', ...breaches, ...details);
   lines.push('', 'Estimated locally from session logs against a local price table. Never measured billing, and no prompt or code content was read.');
 
+  const overCap = breaches.some((b) => /maxCost/.test(b));
   const headline = cost === null ? 'Receipt attached, no priced turns'
-    : incomplete && !breaches.length ? `${money(cost)} estimated on priced turns only`
+    : incomplete && !overCap && !belowMin ? `${money(cost)} estimated on priced turns only`
       : `${money(cost)} estimated`;
   // Partial or missing price coverage is not a pass. The check is neutral
-  // rather than a failure: the Action likewise reports the gap without
-  // failing the job unless the priced sum is already over the cap.
+  // rather than a failure unless a coverage floor is declared: GitHub treats
+  // `neutral` as passing, so a required check that must reject thin coverage
+  // has to opt into `receipt.minPriceCoverage`.
   const conclusion = breaches.length ? 'failure' : (anyIncomplete || priceNotEvaluated) ? 'neutral' : 'success';
+  const title = overCap ? `Over this repository's cap: ${money(cost)}`
+    : belowMin ? (coveragePct === null ? 'Price coverage unknown' : `Price coverage ${coveragePct}% is below the declared floor`)
+      : headline;
   return {
     conclusion,
     output: {
-      title: breaches.length ? `Over this repository's cap: ${money(cost)}` : headline,
+      title,
       summary: lines.join('\n'),
     },
     breaches,
     details,
   };
+}
+
+/** Percent label that never rounds an incomplete share up to 100. */
+function coveragePctLabel(coverage) {
+  const pct = coverage * 100;
+  const rounded = Math.round(pct);
+  if (coverage < 1 && rounded >= 100) {
+    let digits = 1;
+    let label = pct.toFixed(digits);
+    while (Number(label) >= 100 && digits < 4) {
+      digits += 1;
+      label = pct.toFixed(digits);
+    }
+    return label;
+  }
+  return String(rounded);
 }
 
 /**

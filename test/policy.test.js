@@ -179,6 +179,7 @@ test('loadRepoPolicy: parses a receipt block alongside guard, and rejects an unk
     'receipt:',
     '  maxCostUsd: 25',
     '  maxCostPer100Lines: 2.5',
+    '  minPriceCoverage: 0.9',
     '  bogusReceiptKey: 1',
     '',
   ].join('\n'));
@@ -188,7 +189,25 @@ test('loadRepoPolicy: parses a receipt block alongside guard, and rejects an unk
   assert.equal(p.guard.maxCostUsd, 50);
   assert.equal(p.receipt.maxCostUsd, 25);
   assert.equal(p.receipt.maxCostPer100Lines, 2.5);
+  assert.equal(p.receipt.minPriceCoverage, 0.9);
   assert.match(p.errors.find((e) => /bogusReceiptKey/.test(e)), /unknown receipt key "bogusReceiptKey"/);
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('loadRepoPolicy: minPriceCoverage outside (0, 1] is reported and left out', () => {
+  const root = makeRepo();
+  writePolicy(root, [
+    'receipt:',
+    '  maxCostUsd: 25',
+    '  minPriceCoverage: 1.5',
+    '',
+  ].join('\n'));
+
+  const p = loadRepoPolicy(root);
+  assert.equal(p.receipt.maxCostUsd, 25);
+  assert.equal(p.receipt.minPriceCoverage, undefined);
+  assert.match(p.errors.find((e) => /minPriceCoverage/.test(e)), /greater than 0 and at most 1/);
 
   fs.rmSync(root, { recursive: true, force: true });
 });

@@ -10,7 +10,10 @@
  * PR comment. No note on that sha, or the event isn't a pull request: log
  * one line and exit 0 — a missing receipt is opt-in decoration, never a
  * required check. An over-budget receipt, with `fail-on-over-budget`, fails
- * the job instead — that is what lets this action gate a merge.
+ * the job instead — that is what lets this action gate a merge. Incomplete
+ * price coverage does not fail the job unless `min-price-coverage` is set
+ * and the receipt's coverage is below that floor; the `price-coverage`
+ * output is always written so a later step can gate on it.
  *
  * Zero npm dependencies: only Node builtins plus this repo's own
  * src/analytics/receipt-schema.js, src/core/yaml.js and src/core/units.js
@@ -29,7 +32,7 @@ import { usd } from '../src/core/units.js';
 const API = 'https://api.github.com';
 
 /** Returned by run() when there is nothing to judge (no event, no PR, no note, invalid receipt). */
-const NO_RECEIPT = { posted: false, costUsd: null, overBudget: false, verdict: 'no receipt to judge', failJob: false };
+const NO_RECEIPT = { posted: false, costUsd: null, priceCoverage: null, overBudget: false, verdict: 'no receipt to judge', failJob: false };
 
 /**
  * Read one Action input the way GitHub Actions exposes it: `INPUT_<NAME>`,
@@ -118,15 +121,29 @@ function positiveNumber(v) {
 }
 
 /**
- * Read `<cwd>/<policyFile>`'s `receipt.maxCostUsd` / `receipt.maxCostPer100Lines`.
- * A missing file, a malformed file, or a value that is not a positive number
- * all mean no cap from this source — never a crash, matching src/core/policy.js's
- * posture toward a broken checked-in file.
+ * A coverage floor as a fraction in (0, 1], matching `receipt.coverage`.
+ * Anything else (missing, blank, 0, >1, NaN) means the floor is off.
+ * @param {*} v
+ * @returns {number|null}
+ */
+function coverageFraction(v) {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
+  if (typeof v !== 'string' || v.trim() === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : null;
+}
+
+/**
+ * Read `<cwd>/<policyFile>`'s `receipt.maxCostUsd` / `receipt.maxCostPer100Lines`
+ * / `receipt.minPriceCoverage`.
+ * A missing file, a malformed file, or a value that is not a usable number
+ * all mean no cap or floor from this source — never a crash, matching
+ * src/core/policy.js's posture toward a broken checked-in file.
  * @param {{cwd:string, policyFile:string}} opt
- * @returns {{maxCostUsd:number|null, maxCostPer100Lines:number|null}}
+ * @returns {{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage:number|null}}
  */
 export function readPolicyCaps({ cwd, policyFile }) {
-  const none = { maxCostUsd: null, maxCostPer100Lines: null };
+  const none = { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null };
   const file = path.join(cwd, policyFile);
   if (!fs.existsSync(file)) return none;
   try {
@@ -136,6 +153,7 @@ export function readPolicyCaps({ cwd, policyFile }) {
     return {
       maxCostUsd: positiveNumber(receipt.maxCostUsd),
       maxCostPer100Lines: positiveNumber(receipt.maxCostPer100Lines),
+      minPriceCoverage: coverageFraction(receipt.minPriceCoverage),
     };
   } catch {
     return none; // malformed policy file: no cap, never a crash
@@ -175,6 +193,20 @@ function coverageIncomplete(receipt) {
   // A priced receipt with no coverage field cannot prove every turn was priced.
   if (coverage === null) return receipt.costUsd !== null;
   return coverage < 1;
+}
+
+/**
+ * True when a declared coverage floor cannot be proved. Unknown coverage is
+ * not treated as 0, and it also cannot pass a floor: missing data is not a
+ * measured share.
+ * @param {object} receipt
+ * @param {number|null} minPriceCoverage
+ */
+export function coverageBelowMin(receipt, minPriceCoverage) {
+  if (minPriceCoverage === null) return false;
+  const coverage = receiptCoverage(receipt);
+  if (coverage === null) return true;
+  return coverage < minPriceCoverage;
 }
 
 /**
@@ -264,7 +296,7 @@ function writeGithubStepSummary(env, markdown) {
  * The action's entry point. Every side effect is injectable so tests never
  * touch the network or a real git remote.
  * @param {{env?:object, fetchImpl?:typeof fetch, execFileSyncImpl?:typeof execFileSync, cwd?:string}} [opt]
- * @returns {Promise<{posted:boolean, costUsd:number|null, overBudget:boolean, verdict:string, failJob:boolean}>}
+ * @returns {Promise<{posted:boolean, costUsd:number|null, priceCoverage:number|null, overBudget:boolean, verdict:string, failJob:boolean}>}
  */
 export async function run(opt = {}) {
   const env = opt.env || process.env;
@@ -278,6 +310,7 @@ export async function run(opt = {}) {
   const maxUsdInput = input(env, 'max-usd', '');
   const maxUsdPer100LinesInput = input(env, 'max-usd-per-100-lines', '');
   const failOnOverBudget = input(env, 'fail-on-over-budget', 'true').toLowerCase() === 'true';
+  const minCoverageInput = input(env, 'min-price-coverage', '');
   const policyFile = input(env, 'policy-file', '.tokenflow/policy.yaml');
 
   const eventPath = env.GITHUB_EVENT_PATH;
@@ -323,14 +356,30 @@ export async function run(opt = {}) {
     maxCostUsd: positiveNumber(maxUsdInput) !== null ? positiveNumber(maxUsdInput) : policyCaps.maxCostUsd,
     maxCostPer100Lines: positiveNumber(maxUsdPer100LinesInput) !== null ? positiveNumber(maxUsdPer100LinesInput) : policyCaps.maxCostPer100Lines,
   };
+  const minPriceCoverage = coverageFraction(minCoverageInput) !== null
+    ? coverageFraction(minCoverageInput)
+    : policyCaps.minPriceCoverage;
   const budget = judgeBudget(receipt, caps);
-  const verdict = budget.anyDeclared ? `${budget.heading}: ${budget.details.join('; ')}` : 'No budget cap declared';
-  const failJob = budget.overBudget && failOnOverBudget;
+  const coverage = receiptCoverage(receipt);
+  const lowCoverage = coverageBelowMin(receipt, minPriceCoverage);
+  const coverageFloorNote = lowCoverage
+    ? (coverage === null
+      ? `price coverage is unknown, so the ${coveragePctLabel(minPriceCoverage)}% minimum cannot be proved`
+      : `price coverage ${coveragePctLabel(coverage)}% is below the ${coveragePctLabel(minPriceCoverage)}% minimum`)
+    : null;
+  const verdict = [
+    budget.anyDeclared ? `${budget.heading}: ${budget.details.join('; ')}` : 'No budget cap declared',
+    coverageFloorNote,
+  ].filter(Boolean).join('; ');
+  const failJob = (budget.overBudget && failOnOverBudget) || lowCoverage;
 
   let body = renderReceiptV0Markdown(receipt);
-  if (budget.anyDeclared) {
+  if (budget.anyDeclared || lowCoverage) {
     const [markerLine, ...rest] = body.split('\n');
-    body = [markerLine, '', `**${budget.heading}**: ${budget.details.join('; ')}`, ...rest].join('\n');
+    const lines = [markerLine, ''];
+    if (budget.anyDeclared) lines.push(`**${budget.heading}**: ${budget.details.join('; ')}`);
+    if (lowCoverage) lines.push(`**Price coverage below minimum**: ${coverageFloorNote}`);
+    body = [...lines, ...rest].join('\n');
   }
 
   const existing = await findExistingComment({ fetchImpl, repoFull, prNumber, token, marker });
@@ -339,16 +388,20 @@ export async function run(opt = {}) {
 
   writeGithubOutput(env, {
     'cost-usd': receipt.costUsd === null ? '' : String(receipt.costUsd),
+    'price-coverage': coverage === null ? '' : String(coverage),
     'over-budget': String(budget.overBudget),
     verdict,
   });
   writeGithubStepSummary(env, body);
 
   if (failJob) {
-    console.log(`::error::tokenflow-receipt: over budget on PR #${prNumber} - ${verdict}`);
+    const why = budget.overBudget && failOnOverBudget && lowCoverage ? 'over budget and below the price-coverage minimum'
+      : lowCoverage ? 'below the price-coverage minimum'
+        : 'over budget';
+    console.log(`::error::tokenflow-receipt: ${why} on PR #${prNumber} - ${verdict}`);
   }
 
-  return { posted: true, costUsd: receipt.costUsd, overBudget: budget.overBudget, verdict, failJob };
+  return { posted: true, costUsd: receipt.costUsd, priceCoverage: coverage, overBudget: budget.overBudget, verdict, failJob };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));

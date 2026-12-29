@@ -48,6 +48,8 @@ network call.
            with:
              max-usd: '50'
              max-usd-per-100-lines: '5'
+             # optional: fail when fewer than 90% of turns are priced
+             # min-price-coverage: '0.9'
    ```
 
    Leave `max-usd` / `max-usd-per-100-lines` unset to read the same caps from a committed
@@ -76,19 +78,25 @@ guard:
 receipt:
   maxCostUsd: 50
   maxCostPer100Lines: 5
+  minPriceCoverage: 0.9   # optional: fail when coverage is below this floor
 ```
 
-The action reads `receipt.maxCostUsd` and `receipt.maxCostPer100Lines` only when the matching
-workflow input (`max-usd` / `max-usd-per-100-lines`) is left empty; a workflow input always
-wins over the policy file for that one cap. A missing policy file, a malformed one, or a value
-that is not a positive number all mean no cap from that source - never a crash. The path is
-read relative to the checkout, so it must be `git checkout`ed before this action's step runs
-(the usual `actions/checkout@v4` step above already does that).
+The action reads `receipt.maxCostUsd`, `receipt.maxCostPer100Lines` and
+`receipt.minPriceCoverage` only when the matching workflow input (`max-usd` /
+`max-usd-per-100-lines` / `min-price-coverage`) is left empty; a workflow input always
+wins over the policy file for that one value. A missing policy file, a malformed one, or a
+value that is not a usable number all mean no cap or coverage floor from that source -
+never a crash. The path is read relative to the checkout, so it must be `git checkout`ed
+before this action's step runs (the usual `actions/checkout@v4` step above already does
+that).
 
 A cap is exceeded only when the measured value is strictly greater than it; equal to the cap
 counts as within budget when every turn on the receipt was priced. Partial price coverage is
 not a pass: the Action reports `Budget cap not fully evaluated`, and the App check is
-`neutral`. `costPer100Lines` is `null` on every receipt the pre-push hook writes,
+`neutral`. GitHub treats a `neutral` check as passing, so a required check that must reject
+thin coverage needs `min-price-coverage` (Action) or `receipt.minPriceCoverage` (Action or
+App). The Action also writes a `price-coverage` output a later step can gate on. Unknown
+coverage is empty / unknown, never `0`. `costPer100Lines` is `null` on every receipt the pre-push hook writes,
 because it is only populated by `tokenflow receipt --gh` once a pull request exists to scale
 against, so a `max-usd-per-100-lines` cap on a hook-written receipt reports "not evaluated",
 not a false pass or fail.

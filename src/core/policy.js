@@ -20,10 +20,11 @@
  * it is meant to configure.
  *
  * A repository's `.tokenflow/policy.yaml` also carries a `receipt:` block —
- * `receipt.maxCostUsd`, `receipt.maxCostPer100Lines` — parsed and validated
- * here with the same posture, but never merged into `effectivePolicy()`:
- * those two names are a contract with the Action and App streams (which read
- * them directly off `loadRepoPolicy()`), not inputs to the in-session guard.
+ * `receipt.maxCostUsd`, `receipt.maxCostPer100Lines`, `receipt.minPriceCoverage`
+ * — parsed and validated here with the same posture, but never merged into
+ * `effectivePolicy()`: those names are a contract with the Action and App
+ * streams (which read them directly off `loadRepoPolicy()`), not inputs to
+ * the in-session guard.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,10 +36,10 @@ import { loadConfig, homeDir } from './config.js';
 export const GUARD_KEYS = ['warnCostUsd', 'maxCostUsd', 'warnContextTokens', 'maxContextTokens', 'warnMarginalUsd'];
 
 /**
- * The two `receipt:` keys a repo's policy.yaml may declare. A contract with
+ * The `receipt:` keys a repo's policy.yaml may declare. A contract with
  * the Action and App streams — do not rename these.
  */
-export const RECEIPT_KEYS = ['maxCostUsd', 'maxCostPer100Lines'];
+export const RECEIPT_KEYS = ['maxCostUsd', 'maxCostPer100Lines', 'minPriceCoverage'];
 
 const POLICY_RELATIVE_PATH = path.join('.tokenflow', 'policy.yaml');
 const ORG_DIR = 'policy';
@@ -47,6 +48,11 @@ const ORG_META_FILE = 'org.meta.json';
 
 function isPositiveNumber(v) {
   return typeof v === 'number' && Number.isFinite(v) && v > 0;
+}
+
+/** A coverage floor: a fraction in (0, 1], matching receipt.coverage. */
+function isCoverageFraction(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1;
 }
 
 /** Where the cached org policy lives: `<TOKENFLOW_HOME>/policy/org.yaml`. */
@@ -71,7 +77,15 @@ function parseKeyedBlock(raw, keys, blockName, label, errors) {
     if (k === 'note') continue; // accepted alongside guard's thresholds; handled separately
     if (!keys.includes(k)) { errors.push(`${label}: unknown ${blockName} key "${k}"`); continue; }
     if (v === null || v === undefined) continue; // not declared
-    if (!isPositiveNumber(v)) { errors.push(`${label}: ${blockName}.${k} must be a positive number, got ${JSON.stringify(v)}`); continue; }
+    if (k === 'minPriceCoverage') {
+      if (!isCoverageFraction(v)) {
+        errors.push(`${label}: ${blockName}.${k} must be a number greater than 0 and at most 1, got ${JSON.stringify(v)}`);
+        continue;
+      }
+    } else if (!isPositiveNumber(v)) {
+      errors.push(`${label}: ${blockName}.${k} must be a positive number, got ${JSON.stringify(v)}`);
+      continue;
+    }
     out[k] = v;
   }
   return out;

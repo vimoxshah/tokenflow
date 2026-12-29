@@ -38,6 +38,7 @@ On `pull_request` (`opened`, `synchronize`, `reopened`) and on a `push` to
 | Receipt found, no cap declared | `success` |
 | Receipt found, within every declared cap, every turn priced | `success` |
 | Receipt found, a declared cost cap, and coverage partial, missing, or zero | `neutral` |
+| Receipt found, `receipt.minPriceCoverage` declared, and coverage below that floor or unknown | `failure` |
 | Receipt found and over a cap in `.tokenflow/policy.yaml` | `failure` |
 
 A pull request opened before its note is pushed gets a `neutral` check
@@ -58,17 +59,22 @@ The cap lives in the repository, committed with the code:
 receipt:
   maxCostUsd: 25
   maxCostPer100Lines: 4
+  minPriceCoverage: 0.9   # optional; omit to keep the default
 ```
 
-These are the same two keys `src/core/policy.js` validates and the Action
+These are the same keys `src/core/policy.js` validates and the Action
 reads, so one committed file drives the pre-push hook, the Action and this
 receiver. A cap only fires on a number the receipt actually carries: a receipt
 with no priced turns, or with no changed-line cost, reports the cap as "not
 evaluated" instead of guessing. Partial or missing price coverage is not a
-pass: the check is `neutral` and the summary names the coverage. The GitHub
-Action reports the same gap in the comment and still exits 0 unless the
-priced sum is already over the cap. A missing, unreadable or malformed
-`policy.yaml` means no cap, never a failed check.
+pass: the check is `neutral` and the summary names the coverage. GitHub
+treats `neutral` as passing. Set `receipt.minPriceCoverage` to a fraction in
+`(0, 1]` (for example `0.9`) to fail the check when coverage is below that
+floor. Unknown coverage cannot prove the floor and is not treated as `0`.
+Leave the key unset to keep today's default. The GitHub Action reports the
+same gap in the comment and still exits 0 unless the priced sum is already
+over the cap, unless `min-price-coverage` is set. A missing, unreadable or
+malformed `policy.yaml` means no cap, never a failed check.
 
 Note that `guard:` in the same file is a different thing: those are per-session
 live thresholds for the hook on a developer's machine, and they are never read

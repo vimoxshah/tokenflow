@@ -44,6 +44,25 @@ test('budget honesty: unknown state when no forecast data', () => {
   assert.equal(s.state, 'unknown');
 });
 
+test('budget honesty: a measured-only month does not claim there is no priced usage yet', () => {
+  const s = computeBudgetState({
+    usage: {
+      monthToDate: {
+        cost: null, costMeasured: 12.5, requests: 4,
+        pricedRequests: 0, unpricedRequests: 4, priceCoverage: 0,
+      },
+    },
+    forecast: {},
+    velocity: {},
+  }, { monthly: 200 }, '2026-08-24');
+  assert.equal(s.state, 'unknown');
+  assert.equal(s.spent, null);
+  assert.equal(s.costMeasured, 12.5);
+  assert.doesNotMatch(s.reason, /no priced usage yet this month/);
+  assert.match(s.reason, /Measured cost \$12\.5 is separate/);
+  assert.match(s.reason, /not included in estimated spend/);
+});
+
 test('budget honesty: partial price coverage under the cap is unknown, not safe', () => {
   const s = computeBudgetState({
     usage: { monthToDate: { cost: 10, requests: 20, pricedRequests: 10 } },
@@ -175,7 +194,12 @@ test('budget coverage: activity-only records do not make a fully priced month un
 
     const st = computeBudgetState(status, { monthly: 200 }, day);
     assert.equal(st.unpricedRequests, 0);
-    assert.doesNotMatch(String(st.reason || ''), /no configured price/);
+    assert.equal(st.priceCoverage, 1);
+    // A fully priced month is never unknown because of coverage. The only
+    // honest unknown left is too little history to forecast.
+    if (st.state === 'unknown') assert.match(st.reason, /not enough history/);
+    else assert.equal(st.state, 'safe');
+    assert.doesNotMatch(String(st.reason || ''), /not included in estimated spend|no priced usage yet/);
     const over = computeBudgetState(status, { monthly: 5 }, day);
     assert.equal(over.state, 'over_budget_actual');
   } finally {
