@@ -44,6 +44,49 @@ test('budget honesty: unknown state when no forecast data', () => {
   assert.equal(s.state, 'unknown');
 });
 
+test('budget honesty: partial price coverage under the cap is unknown, not safe', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 10, requests: 20, pricedRequests: 10 } },
+    forecast: { monthEndCost: 15 },
+    velocity: {},
+  }, { monthly: 100 }, '2026-08-24');
+  assert.equal(s.state, 'unknown');
+  assert.equal(s.spent, 10);
+  assert.equal(s.unpricedRequests, 10);
+  assert.equal(s.priceCoverage, 0.5);
+  assert.match(s.reason, /not included in estimated spend/);
+});
+
+test('budget honesty: priced spend already over the cap stays over with unpriced requests', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 250, requests: 20, pricedRequests: 10 } },
+    forecast: { monthEndCost: 300 },
+    velocity: {},
+  }, { monthly: 200 }, '2026-08-24');
+  assert.equal(s.state, 'over_budget_actual');
+});
+
+test('budget honesty: partial coverage still warns when the priced projection already approaches', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 100, requests: 20, pricedRequests: 10, unpricedRequests: 10, priceCoverage: 0.5 } },
+    forecast: { monthEndCost: 170 },
+    velocity: {},
+  }, { monthly: 200, warnAtPct: 80 }, '2026-08-24');
+  assert.equal(s.state, 'approaching');
+  assert.equal(s.unpricedRequests, 10);
+  assert.match(s.message, /incomplete/);
+});
+
+test('budget honesty: fully priced under cap stays safe', () => {
+  const s = computeBudgetState({
+    usage: { monthToDate: { cost: 100, requests: 10, pricedRequests: 10 } },
+    forecast: { monthEndCost: 150 },
+    velocity: {},
+  }, { monthly: 200 }, '2026-08-24');
+  assert.equal(s.state, 'safe');
+  assert.equal(s.priceCoverage, 1);
+});
+
 test('budget dedup: same state fires once per month', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-'));
   process.env.TOKENFLOW_HOME = tmp;
@@ -71,6 +114,164 @@ test('budget dedup: same state fires once per month', () => {
     assert.equal(nm.fire, true);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
+});
+
+test('budget dedup: dropping to safe or unknown does not re-fire approaching later in the month', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-osc-'));
+  process.env.TOKENFLOW_HOME = tmp;
+  fs.rmSync(path.join(tmp, 'data'), { recursive: true, force: true });
+
+  return import('../src/core/budget.js').then(async (m) => {
+    m.resetBudgetState();
+    const approaching = computeBudgetState(status(100, 170), { monthly: 200 }, '2026-08-20');
+    const safe = computeBudgetState(status(100, 150), { monthly: 200 }, '2026-08-21');
+    const unknown = computeBudgetState({ usage: { monthToDate: { cost: null } } }, { monthly: 200 }, '2026-08-23');
+
+    assert.equal(m.shouldAlert(approaching).fire, true);
+    assert.equal(m.shouldAlert(safe).fire, false);
+    assert.equal(m.shouldAlert(approaching).fire, false, 'approaching must not re-fire after a safe day');
+    assert.equal(m.shouldAlert(unknown).fire, false);
+    assert.equal(m.shouldAlert(approaching).fire, false, 'approaching must not re-fire after an unknown day');
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+});
+
+test('budget coverage: activity-only records do not make a fully priced month unknown', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-activity-'));
+  const prev = process.env.TOKENFLOW_HOME;
+  process.env.TOKENFLOW_HOME = tmp;
+  try {
+    const { encodeRecord } = await import('../src/core/store.js');
+    const { buildLiveStatus } = await import('../src/core/live-status.js');
+    const day = new Date().toISOString().slice(0, 10);
+    const shardDir = path.join(tmp, 'data', 'records');
+    fs.mkdirSync(shardDir, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'data', 'state.json'), JSON.stringify({
+      version: 4, sources: {}, lastRefresh: `${day}T12:00:00.000Z`, lastRefreshDurationMs: 0, stale: [], counters: { records: 2, malformed: 0 },
+    }));
+    const primary = encodeRecord({
+      timestamp: `${day}T10:00:00.000Z`, date: day, hour: 10, dow: 4,
+      provider: 'anthropic', model: 'claude-opus-5', model_family: 'claude-opus-5',
+      input_tokens: 1000, output_tokens: 100, estimated_cost: 10, cost_basis: 'estimated',
+      measurement: 'primary', source: 'anthropic', session_id: 's1', repository: 'demo-repo',
+    });
+    const activity = encodeRecord({
+      timestamp: `${day}T11:00:00.000Z`, date: day, hour: 11, dow: 4,
+      provider: 'git', model: null, client: 'git', category: 'commit',
+      measurement: 'activity', source: 'git', repository: 'demo-repo',
+    });
+    fs.writeFileSync(path.join(shardDir, `${day.slice(0, 7)}.jsonl`), `${JSON.stringify(primary)}\n${JSON.stringify(activity)}\n`);
+    const { Store, decodeRecord } = await import('../src/core/store.js');
+    const store = new Store();
+    store.resetCube();
+    store.scanRecords((o) => store.addToCube(decodeRecord(o)));
+    store.saveCube({ tz: 'UTC' });
+    store.saveState();
+
+    const status = buildLiveStatus({ nowMs: Date.parse(`${day}T18:00:00.000Z`) });
+    assert.equal(status.usage.monthToDate.pricedRequests, 1);
+    assert.equal(status.usage.monthToDate.unpricedRequests, 0);
+    assert.equal(status.usage.monthToDate.priceCoverage, 1);
+
+    const st = computeBudgetState(status, { monthly: 200 }, day);
+    assert.equal(st.unpricedRequests, 0);
+    assert.doesNotMatch(String(st.reason || ''), /no configured price/);
+    const over = computeBudgetState(status, { monthly: 5 }, day);
+    assert.equal(over.state, 'over_budget_actual');
+  } finally {
+    if (prev === undefined) delete process.env.TOKENFLOW_HOME;
+    else process.env.TOKENFLOW_HOME = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('budget coverage: measured cost is not estimated coverage, and mixed measured spend is not safe', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-measured-'));
+  const prev = process.env.TOKENFLOW_HOME;
+  process.env.TOKENFLOW_HOME = tmp;
+  try {
+    const { encodeRecord, Store, decodeRecord } = await import('../src/core/store.js');
+    const { buildLiveStatus } = await import('../src/core/live-status.js');
+    const day = new Date().toISOString().slice(0, 10);
+    const shardDir = path.join(tmp, 'data', 'records');
+    fs.mkdirSync(shardDir, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'data', 'state.json'), JSON.stringify({
+      version: 4, sources: {}, lastRefresh: `${day}T12:00:00.000Z`, lastRefreshDurationMs: 0, stale: [], counters: { records: 2, malformed: 0 },
+    }));
+    const estimated = encodeRecord({
+      timestamp: `${day}T10:00:00.000Z`, date: day, hour: 10, dow: 4,
+      provider: 'anthropic', model: 'claude-opus-5', model_family: 'claude-opus-5',
+      input_tokens: 1000, output_tokens: 100, estimated_cost: 6, cost_basis: 'estimated',
+      measurement: 'primary', source: 'anthropic', session_id: 's1', repository: 'demo-repo',
+    });
+    const measured = encodeRecord({
+      timestamp: `${day}T11:00:00.000Z`, date: day, hour: 11, dow: 4,
+      provider: 'anthropic', model: 'claude-opus-5', model_family: 'claude-opus-5',
+      input_tokens: 1000, output_tokens: 100, estimated_cost: 2900, cost_basis: 'measured',
+      measurement: 'primary', source: 'generic', session_id: 's2', repository: 'demo-repo',
+    });
+    fs.writeFileSync(path.join(shardDir, `${day.slice(0, 7)}.jsonl`), `${JSON.stringify(estimated)}\n${JSON.stringify(measured)}\n`);
+    const store = new Store();
+    store.resetCube();
+    store.scanRecords((o) => store.addToCube(decodeRecord(o)));
+    store.saveCube({ tz: 'UTC' });
+    store.saveState();
+
+    const status = buildLiveStatus({ nowMs: Date.parse(`${day}T18:00:00.000Z`) });
+    assert.equal(status.usage.monthToDate.cost, 6);
+    assert.equal(status.usage.monthToDate.costMeasured, 2900);
+    assert.equal(status.usage.monthToDate.pricedRequests, 1);
+    assert.equal(status.usage.monthToDate.unpricedRequests, 1);
+    const st = computeBudgetState({
+      ...status,
+      forecast: { monthEndCost: 8 },
+    }, { monthly: 100 }, day);
+    assert.notEqual(st.state, 'safe');
+  } finally {
+    if (prev === undefined) delete process.env.TOKENFLOW_HOME;
+    else process.env.TOKENFLOW_HOME = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('budget coverage: keepRaw false still sees unpriced cube rows', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-budget-noraw-'));
+  const prev = process.env.TOKENFLOW_HOME;
+  process.env.TOKENFLOW_HOME = tmp;
+  try {
+    const { encodeRecord, Store, decodeRecord } = await import('../src/core/store.js');
+    const { buildLiveStatus } = await import('../src/core/live-status.js');
+    const day = new Date().toISOString().slice(0, 10);
+    fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'data', 'state.json'), JSON.stringify({
+      version: 4, sources: {}, lastRefresh: `${day}T12:00:00.000Z`, lastRefreshDurationMs: 0, stale: [], counters: { records: 2, malformed: 0 },
+    }));
+    const priced = encodeRecord({
+      timestamp: `${day}T10:00:00.000Z`, date: day, hour: 10, dow: 4,
+      provider: 'anthropic', model: 'claude-opus-5', estimated_cost: 6, cost_basis: 'estimated',
+      measurement: 'primary', source: 'anthropic', session_id: 's1',
+    });
+    const unpriced = encodeRecord({
+      timestamp: `${day}T11:00:00.000Z`, date: day, hour: 11, dow: 4,
+      provider: 'anthropic', model: 'unknown-model', measurement: 'primary', source: 'anthropic', session_id: 's2',
+    });
+    const store = new Store();
+    store.resetCube();
+    store.addToCube(decodeRecord(priced));
+    store.addToCube(decodeRecord(unpriced));
+    store.saveCube({ tz: 'UTC' });
+    store.saveState();
+
+    const status = buildLiveStatus({ nowMs: Date.parse(`${day}T18:00:00.000Z`) });
+    assert.equal(status.usage.monthToDate.pricedRequests, 1);
+    assert.equal(status.usage.monthToDate.unpricedRequests, 1);
+    const st = computeBudgetState({ ...status, forecast: { monthEndCost: 8 } }, { monthly: 100 }, day);
+    assert.equal(st.state, 'unknown');
+  } finally {
+    if (prev === undefined) delete process.env.TOKENFLOW_HOME;
+    else process.env.TOKENFLOW_HOME = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 // ------------------------------------------------------------------ sync ---

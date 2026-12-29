@@ -257,8 +257,16 @@ Monthly spend cap with projected-overrun alerts, deduplicated so a state only al
 
 ```bash
 tokenflow budget --set 200     # $200/month, warn at 80% projected
-tokenflow budget               # current state: safe / approaching / over
+tokenflow budget               # current state: safe / approaching / over_budget_projected / over_budget_actual / unknown
 ```
+
+`unknown` means the verdict cannot be proved: too little history to project,
+no priced usage yet, or some usage requests this month have no configured
+price and the priced projection is still under the warn line. If the priced
+projection already approaches or exceeds the cap, that warning still fires
+and coverage is shown beside it. Priced spend is still shown; unpriced
+requests are excluded from it, never counted as `$0`. Activity-only records
+such as git commits are not counted as unpriced usage.
 
 A `budgets:` list in `config.yaml` adds caps scoped to one repository or to the whole team,
 alongside the single monthly cap above; `tokenflow budget` prints both when any are configured. See

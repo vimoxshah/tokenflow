@@ -18,6 +18,16 @@ All notable changes to TokenFlow are recorded here. Versions follow
 - Validate that a PR receipt belongs to the current Git head before using
   its cost or posting a receipt comment. A stale copied note after an amend
   cannot be treated as evidence for the new head.
+- Budget verdicts no longer treat missing or partial price coverage as `$0` /
+  safe / "within budget". Scoped and monthly CLI budgets, the GitHub Action,
+  the GitHub App check, and `tokenflow_budget` keep approaching / warn / over
+  when the priced data already justifies those states, and otherwise report
+  `unknown` or "not fully evaluated" when some usage is unpriced. Activity-only
+  records are excluded from monthly price coverage. Estimated coverage
+  counts only requests that contributed to estimated spend, so measured-only
+  cost cannot make a month look fully priced.
+- Budget alerts no longer re-fire later in the same month after the state
+  drops back to safe or unknown.
 
 ## 1.4.5
 

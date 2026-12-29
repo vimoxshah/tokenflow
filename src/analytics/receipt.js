@@ -418,7 +418,9 @@ function positiveCap(v) {
  * (`judgeBudget` in action/index.js) so the two never disagree about the same
  * receipt: STRICTLY greater is over, equal to the cap is within, and a cap
  * with no matching measurement on the receipt is left unjudged rather than
- * guessed as a pass or a fail.
+ * guessed as a pass or a fail. Partial price coverage does not flip
+ * `overBudget` to true by itself: the Action and the App report that case as
+ * not fully evaluated, and this block stays a boolean overage check.
  * @param {{costUsd:number|null, costPer100Lines:number|null}} v0 the v0 receipt being extended
  * @param {{maxCostUsd?:number|null, maxCostPer100Lines?:number|null}|null} [caps]
  * @returns {{maxCostUsd:number|null, maxCostPer100Lines:number|null, overBudget:boolean}|null}

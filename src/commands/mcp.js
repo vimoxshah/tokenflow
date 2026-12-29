@@ -145,8 +145,8 @@ export const TOOLS = [
     name: 'tokenflow_budget',
     description: [
       'The monthly spend budget and where this month stands: the cap, spend so far this month,',
-      'the projected month end total, and the state (safe, approaching, over_budget_projected,',
-      'over_budget_actual, or unknown when there is too little history to project).',
+      'the projected month end total, price coverage, and the state (safe, approaching, over_budget_projected,',
+      'over_budget_actual, or unknown when there is too little history to project or some usage is unpriced).',
       'The projection is a trend, not a charge. Returns configured:false when no cap is set.',
     ].join(' '),
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -364,7 +364,7 @@ function toolBudget() {
       message: 'No monthly budget is configured. Set one with: tokenflow budget --set 200',
     };
   }
-  const { status } = currentStatus({ config });
+  const { status } = currentStatus({ config, requireCoverage: true });
   const today = new Date().toISOString().slice(0, 10);
   const st = computeBudgetState(status, { monthly: budget.monthly, warnAtPct: budget.warnAtPct }, today);
   const base = {
@@ -379,8 +379,11 @@ function toolBudget() {
     month: st.monthKey ?? null,
     spentUsd: st.spent ?? null,
     projectedUsd: st.projected ?? null,
+    pricedRequests: st.pricedRequests ?? null,
+    unpricedRequests: st.unpricedRequests ?? null,
+    priceCoverage: st.priceCoverage ?? null,
     message: st.message ?? st.reason ?? null,
-    note: 'spentUsd is estimated from the local price table; projectedUsd is a trend, not a charge.',
+    note: 'spentUsd is estimated from the local price table; projectedUsd is a trend, not a charge. Unpriced requests are excluded from spentUsd, never counted as $0.',
   };
 }
 

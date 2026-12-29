@@ -470,9 +470,44 @@ test('judgeBudget: no cap declared reports anyDeclared false and a null heading'
 });
 
 test('judgeBudget: exactly at the cap counts as within budget, not over', () => {
-  const budget = judgeBudget({ costUsd: 10, costPer100Lines: null }, { maxCostUsd: 10, maxCostPer100Lines: null });
+  const budget = judgeBudget({ costUsd: 10, coverage: 1, costPer100Lines: null }, { maxCostUsd: 10, maxCostPer100Lines: null });
   assert.equal(budget.overBudget, false);
   assert.equal(budget.heading, 'Within budget');
+});
+
+test('judgeBudget: partial price coverage under the cap is not "Within budget"', () => {
+  const budget = judgeBudget(
+    { costUsd: 1, coverage: 0.1, costPer100Lines: null },
+    { maxCostUsd: 5, maxCostPer100Lines: null },
+  );
+  assert.equal(budget.overBudget, false);
+  assert.equal(budget.heading, 'Budget cap not fully evaluated');
+  assert.match(budget.details.join(' '), /10% priced/);
+  assert.doesNotMatch(budget.heading, /Within budget/);
+});
+
+test('judgeBudget: 99.5% coverage is not labelled 100% priced', () => {
+  const budget = judgeBudget(
+    { costUsd: 1, coverage: 0.995, costPer100Lines: null },
+    { maxCostUsd: 5, maxCostPer100Lines: null },
+  );
+  assert.equal(budget.heading, 'Budget cap not fully evaluated');
+  assert.match(budget.details.join(' '), /99\.5% priced/);
+  assert.doesNotMatch(budget.details.join(' '), /100% priced/);
+  const tighter = judgeBudget(
+    { costUsd: 1, coverage: 0.9996, costPer100Lines: null },
+    { maxCostUsd: 5, maxCostPer100Lines: null },
+  );
+  assert.doesNotMatch(tighter.details.join(' '), /100(\.0+)?% priced/);
+});
+
+test('judgeBudget: priced spend over the cap stays over even with partial coverage', () => {
+  const budget = judgeBudget(
+    { costUsd: 50, coverage: 0.1, costPer100Lines: null },
+    { maxCostUsd: 5, maxCostPer100Lines: null },
+  );
+  assert.equal(budget.overBudget, true);
+  assert.equal(budget.heading, 'Over budget');
 });
 
 test('action.yml files: root and action/ agree on everything except runs.main', () => {
