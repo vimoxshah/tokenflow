@@ -1,72 +1,127 @@
-/* The landing page's only script. Zero dependencies, three jobs:
-   1. reveal sections as they enter the viewport (narrative motion tier, 85ms
-      stagger, at most seven items) — and reveal everything at once when the
-      reader prefers reduced motion or the observer is unavailable;
-   2. draw the marginal-cost chart once, when it is seen;
-   3. copy install commands to the clipboard with visible confirmation.
-   Nothing is fetched, measured or reported. */
-(function () {
-  'use strict';
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const root = document.documentElement;
-
-  // ---- reveals -------------------------------------------------------------
-  const targets = Array.from(document.querySelectorAll('[data-reveal]'));
-  function show(node) { node.classList.add('in'); }
-  if (reduce || !('IntersectionObserver' in window)) {
-    targets.forEach(show);
-  } else {
-    root.classList.add('js-reveal');
-    // Siblings inside one group stagger; the group index caps at seven so a
-    // long list never ends in a broken tail.
-    document.querySelectorAll('[data-reveal-group]').forEach((g) => {
-      Array.from(g.children).forEach((child, i) => { child.style.setProperty('--i', String(Math.min(i, 6))); });
-    });
-    const io = new IntersectionObserver((entries) => {
-      for (const e of entries) if (e.isIntersecting) { show(e.target); io.unobserve(e.target); }
-    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.05 });
-    targets.forEach((n) => {
-      const r = n.getBoundingClientRect();
-      if (r.top < window.innerHeight * 0.92) show(n); else io.observe(n);
-    });
-    // Whatever happens, nothing stays hidden for long.
-    setTimeout(() => { targets.forEach(show); io.disconnect(); }, 2500);
-  }
-
-  // ---- the marginal-cost chart --------------------------------------------
-  const chart = document.getElementById('marginal-chart');
-  if (chart) {
-    const bars = chart.querySelectorAll('.mc-bar');
-    const draw = () => chart.classList.add('drawn');
-    if (reduce || !('IntersectionObserver' in window)) draw();
-    else {
-      const io = new IntersectionObserver((entries) => {
-        if (entries.some((e) => e.isIntersecting)) { draw(); io.disconnect(); }
-      }, { threshold: 0.4 });
-      io.observe(chart);
-    }
-    bars.forEach((b, i) => b.style.setProperty('--i', String(i)));
-  }
-
-  // ---- copy buttons --------------------------------------------------------
-  document.querySelectorAll('[data-copy]').forEach((btn) => {
-    const label = btn.textContent;
-    btn.addEventListener('click', async () => {
-      const text = btn.getAttribute('data-copy');
-      try {
-        await navigator.clipboard.writeText(text);
-        btn.textContent = 'Copied';
-        btn.classList.add('done');
-      } catch (e) {
-        // No clipboard permission: select the text so a manual copy is one keystroke away.
-        const code = btn.parentElement && btn.parentElement.querySelector('code');
-        if (code && window.getSelection) {
-          const range = document.createRange(); range.selectNodeContents(code);
-          const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
-        }
-        btn.textContent = 'Select + ⌘C';
-      }
-      setTimeout(() => { btn.textContent = label; btn.classList.remove('done'); }, 1600);
-    });
+const $ = (s) => document.querySelector(s);
+// Synthetic branches: name, fresh + read pool, five-minute writes, output, read %.
+const cases = [
+  ['feat/search', 1000000, 80000, 32000, 70],
+  ['fix/retry-loop', 500000, 40000, 12000, 40],
+  ['refactor/parser', 2000000, 120000, 80000, 80],
+];
+const names = ['Fresh input', 'Cache read', 'Cache write', 'Output'];
+const colors = ['#ffd285', '#cbfa81', '#ffa488', '#a4c9ff'];
+// Sonnet 4.6 USD per million tokens, standard tier (src/core/pricing.js).
+// All slider steps have integral thousandths of a dollar, including half cents.
+const rates = [3, 0.3, 3.75, 15];
+const dollars = (mills) => '$' + (mills / 1000).toFixed(mills % 10 ? 3 : 2);
+const fmt = (n) => n.toLocaleString('en-US');
+const slider = $('#mix');
+let index = 0;
+// Decorative paths behind the paper.
+for (let i = 0; i < 26; i++) {
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute(
+    'd',
+    `M-10 ${185 + 9 * i} C170 ${185 + 9 * i} 120 ${520 + 11 * i} 310 ${410 + 9 * i} S460 ${64 + 10 * i} 630 ${90 + 10 * i}`,
+  );
+  $('.wires').append(path);
+}
+function element(tag, text = '') {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+const buckets = names.map((name, i) => {
+  const line = element('div');
+  line.className = 'row';
+  const tokens = element('span'),
+    cost = element('span');
+  line.append(element('span', name), tokens, cost);
+  $('#lines').append(line);
+  const bar = element('i');
+  bar.style.backgroundColor = colors[i];
+  $('.strip').append(bar);
+  const row = $('tbody').insertRow();
+  const swatch = element('i');
+  swatch.style.backgroundColor = colors[i];
+  row.insertCell().append(swatch, name);
+  const quantity = row.insertCell();
+  row.insertCell().textContent = rates[i].toFixed(2);
+  return { tokens, cost, bar, quantity, amount: row.insertCell() };
+});
+function render() {
+  const [name, pool, write, out] = cases[index];
+  const read = (pool * Number(slider.value)) / 100;
+  const counts = [pool - read, read, write, out];
+  const mills = counts.map((n, i) => Math.round((n * rates[i]) / 1000));
+  const sum = mills.reduce((a, b) => a + b);
+  const price = dollars(sum);
+  const total = fmt(pool + write + out);
+  $('#repo-branch').textContent = name;
+  $('.bill strong').textContent = price;
+  $('#token-count').textContent = total + ' tokens';
+  buckets.forEach(({ tokens, cost, bar, quantity, amount }, i) => {
+    tokens.textContent = quantity.textContent = fmt(counts[i]);
+    cost.textContent = amount.textContent = dollars(mills[i]);
+    bar.style.width = (100 * mills[i]) / sum + '%';
   });
-})();
+  $('#branch').textContent = name;
+  $('#price').textContent = price;
+  $('#total').textContent = total + ' tokens';
+  $('#share').textContent = slider.value + '%';
+  slider.setAttribute('aria-valuetext', slider.value + ' percent, estimated ' + price);
+  $('#announce').textContent = name + ', ' + total + ' tokens, estimated ' + price;
+}
+function choose(i) {
+  index = i;
+  document
+    .querySelectorAll('#branches button')
+    .forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+  slider.value = cases[i][4];
+  render();
+  const p = $('#paper');
+  p.classList.remove('feed');
+  void p.offsetWidth;
+  p.classList.add('feed');
+}
+cases.forEach(([name], i) => {
+  const b = document.createElement('button');
+  const arrow = element('span', '→');
+  arrow.setAttribute('aria-hidden', 'true');
+  b.append($('#branch-icon').content.cloneNode(true), name, arrow);
+  b.onclick = () => choose(i);
+  $('#branches').append(b);
+});
+slider.oninput = render;
+$('#reset').onclick = () => choose(index);
+choose(0);
+const buttons = document.querySelectorAll('.installers button');
+const panels = document.querySelectorAll('#method > div');
+function selectInstall(index) {
+  buttons.forEach((button, i) => {
+    button.setAttribute('aria-pressed', String(i === index));
+    panels[i].hidden = i !== index;
+  });
+}
+buttons.forEach((button, i) => (button.onclick = () => selectInstall(i)));
+selectInstall(0);
+document.querySelectorAll('.copy').forEach((button) => {
+  const commands = button.previousElementSibling;
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(commands.textContent);
+      button.textContent = 'Copied ✓';
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(commands);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = 'Selected · copy manually';
+    }
+  };
+});
+function openAnchor() {
+  const target = document.getElementById(location.hash.slice(1));
+  const details = target?.closest('details');
+  if (details) details.open = true;
+}
+window.addEventListener('hashchange', openAnchor);
+openAnchor();
