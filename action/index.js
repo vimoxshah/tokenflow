@@ -121,16 +121,39 @@ function positiveNumber(v) {
 }
 
 /**
+ * True when a coverage-floor value was actually declared. Empty / missing
+ * means the floor is off. A declared value that is not a fraction in (0, 1]
+ * is invalid, not "off".
+ * @param {*} v
+ */
+function floorDeclared(v) {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'string' && v.trim() === '') return false;
+  return true;
+}
+
+/**
  * A coverage floor as a fraction in (0, 1], matching `receipt.coverage`.
- * Anything else (missing, blank, 0, >1, NaN) means the floor is off.
+ * Quoted numeric strings such as `"0.9"` are accepted, matching
+ * `src/core/policy.js`. Anything else returns null.
  * @param {*} v
  * @returns {number|null}
  */
 function coverageFraction(v) {
   if (typeof v === 'number') return Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
   if (typeof v !== 'string' || v.trim() === '') return null;
-  const n = Number(v);
+  const n = Number(v.trim());
   return Number.isFinite(n) && n > 0 && n <= 1 ? n : null;
+}
+
+/**
+ * @param {*} v
+ * @returns {{declared:boolean, invalid:boolean, value:number|null, raw:*}}
+ */
+function parseCoverageFloor(v) {
+  if (!floorDeclared(v)) return { declared: false, invalid: false, value: null, raw: v };
+  const value = coverageFraction(v);
+  return { declared: true, invalid: value === null, value, raw: v };
 }
 
 /**
@@ -140,20 +163,23 @@ function coverageFraction(v) {
  * all mean no cap or floor from this source — never a crash, matching
  * src/core/policy.js's posture toward a broken checked-in file.
  * @param {{cwd:string, policyFile:string}} opt
- * @returns {{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage:number|null}}
+ * @returns {{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage:number|null, minPriceCoverageInvalid:boolean, minPriceCoverageRaw:*}}
  */
 export function readPolicyCaps({ cwd, policyFile }) {
-  const none = { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null };
+  const none = { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null };
   const file = path.join(cwd, policyFile);
   if (!fs.existsSync(file)) return none;
   try {
     const doc = parseYaml(fs.readFileSync(file, 'utf8'));
     const receipt = doc && typeof doc === 'object' && !Array.isArray(doc) && doc.receipt
       && typeof doc.receipt === 'object' && !Array.isArray(doc.receipt) ? doc.receipt : {};
+    const floor = parseCoverageFloor(receipt.minPriceCoverage);
     return {
       maxCostUsd: positiveNumber(receipt.maxCostUsd),
       maxCostPer100Lines: positiveNumber(receipt.maxCostPer100Lines),
-      minPriceCoverage: coverageFraction(receipt.minPriceCoverage),
+      minPriceCoverage: floor.value,
+      minPriceCoverageInvalid: floor.invalid,
+      minPriceCoverageRaw: floor.declared ? floor.raw : null,
     };
   } catch {
     return none; // malformed policy file: no cap, never a crash
@@ -268,6 +294,16 @@ export function judgeBudget(receipt, caps) {
   return { overBudget: anyOver, anyDeclared, heading, details };
 }
 
+/** Empty outputs when there is no usable receipt, so a later step never sees a missing key. */
+function writeNoReceiptOutputs(env) {
+  writeGithubOutput(env, {
+    'cost-usd': '',
+    'price-coverage': '',
+    'over-budget': 'false',
+    verdict: 'no receipt to judge',
+  });
+}
+
 /**
  * Write `name=value` pairs to the file at `env.GITHUB_OUTPUT`, if set.
  * Appends, because every step in a job shares the same file.
@@ -316,12 +352,14 @@ export async function run(opt = {}) {
   const eventPath = env.GITHUB_EVENT_PATH;
   if (!eventPath || !fs.existsSync(eventPath)) {
     console.log('tokenflow-receipt: no GITHUB_EVENT_PATH; nothing to do');
+    writeNoReceiptOutputs(env);
     return NO_RECEIPT;
   }
   const payload = JSON.parse(fs.readFileSync(eventPath, 'utf8'));
   const pr = payload.pull_request;
   if (!pr || !pr.head || !pr.head.sha || !pr.number) {
     console.log('tokenflow-receipt: not a pull_request event; nothing to do');
+    writeNoReceiptOutputs(env);
     return NO_RECEIPT;
   }
   const sha = pr.head.sha;
@@ -337,17 +375,20 @@ export async function run(opt = {}) {
   const receipt = readNoteForSha({ sha, notesRef, cwd, execFileSyncImpl });
   if (!receipt) {
     console.log(`tokenflow-receipt: no receipt note on ${sha}; nothing to do`);
+    writeNoReceiptOutputs(env);
     return NO_RECEIPT;
   }
   const { ok, errors } = validateReceipt(receipt);
   if (!ok) {
     console.log(`tokenflow-receipt: receipt on ${sha} failed validation (${errors.join('; ')}); not posting`);
+    writeNoReceiptOutputs(env);
     return NO_RECEIPT;
   }
 
   // Git can copy a note verbatim on amend or rebase. Both schemas allow abbreviated SHAs.
   if (!sha.toLowerCase().startsWith(receipt.headSha)) {
     console.log(`tokenflow-receipt: note on ${sha} names a different commit; not posting`);
+    writeNoReceiptOutputs(env);
     return NO_RECEIPT;
   }
 
@@ -356,12 +397,22 @@ export async function run(opt = {}) {
     maxCostUsd: positiveNumber(maxUsdInput) !== null ? positiveNumber(maxUsdInput) : policyCaps.maxCostUsd,
     maxCostPer100Lines: positiveNumber(maxUsdPer100LinesInput) !== null ? positiveNumber(maxUsdPer100LinesInput) : policyCaps.maxCostPer100Lines,
   };
-  const minPriceCoverage = coverageFraction(minCoverageInput) !== null
-    ? coverageFraction(minCoverageInput)
-    : policyCaps.minPriceCoverage;
+  // A non-empty Action input is a declaration: if it is invalid, do not fall
+  // through to the policy file and silently disable the gate.
+  const inputFloor = parseCoverageFloor(minCoverageInput);
+  const floor = inputFloor.declared ? inputFloor : {
+    declared: policyCaps.minPriceCoverageInvalid || policyCaps.minPriceCoverage !== null,
+    invalid: policyCaps.minPriceCoverageInvalid,
+    value: policyCaps.minPriceCoverage,
+    raw: policyCaps.minPriceCoverageRaw,
+  };
+  const minPriceCoverage = floor.invalid ? null : floor.value;
   const budget = judgeBudget(receipt, caps);
   const coverage = receiptCoverage(receipt);
   const lowCoverage = coverageBelowMin(receipt, minPriceCoverage);
+  const invalidFloorNote = floor.invalid
+    ? `min-price-coverage ${JSON.stringify(floor.raw)} is not a fraction in (0, 1]`
+    : null;
   const coverageFloorNote = lowCoverage
     ? (coverage === null
       ? `price coverage is unknown, so the ${coveragePctLabel(minPriceCoverage)}% minimum cannot be proved`
@@ -369,15 +420,19 @@ export async function run(opt = {}) {
     : null;
   const verdict = [
     budget.anyDeclared ? `${budget.heading}: ${budget.details.join('; ')}` : 'No budget cap declared',
+    invalidFloorNote,
     coverageFloorNote,
   ].filter(Boolean).join('; ');
-  const failJob = (budget.overBudget && failOnOverBudget) || lowCoverage;
+  // fail-on-over-budget only gates a cost-cap overage. A declared coverage
+  // floor, including an invalid one, still fails the job.
+  const failJob = (budget.overBudget && failOnOverBudget) || lowCoverage || floor.invalid;
 
   let body = renderReceiptV0Markdown(receipt);
-  if (budget.anyDeclared || lowCoverage) {
+  if (budget.anyDeclared || lowCoverage || floor.invalid) {
     const [markerLine, ...rest] = body.split('\n');
     const lines = [markerLine, ''];
     if (budget.anyDeclared) lines.push(`**${budget.heading}**: ${budget.details.join('; ')}`);
+    if (floor.invalid) lines.push(`**Invalid price-coverage floor**: ${invalidFloorNote}`);
     if (lowCoverage) lines.push(`**Price coverage below minimum**: ${coverageFloorNote}`);
     body = [...lines, ...rest].join('\n');
   }
@@ -395,9 +450,10 @@ export async function run(opt = {}) {
   writeGithubStepSummary(env, body);
 
   if (failJob) {
-    const why = budget.overBudget && failOnOverBudget && lowCoverage ? 'over budget and below the price-coverage minimum'
-      : lowCoverage ? 'below the price-coverage minimum'
-        : 'over budget';
+    const why = floor.invalid ? 'invalid price-coverage floor'
+      : budget.overBudget && failOnOverBudget && lowCoverage ? 'over budget and below the price-coverage minimum'
+        : lowCoverage ? 'below the price-coverage minimum'
+          : 'over budget';
     console.log(`::error::tokenflow-receipt: ${why} on PR #${prNumber} - ${verdict}`);
   }
 

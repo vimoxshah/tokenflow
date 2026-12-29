@@ -39,6 +39,7 @@ On `pull_request` (`opened`, `synchronize`, `reopened`) and on a `push` to
 | Receipt found, within every declared cap, every turn priced | `success` |
 | Receipt found, a declared cost cap, and coverage partial, missing, or zero | `neutral` |
 | Receipt found, `receipt.minPriceCoverage` declared, and coverage below that floor or unknown | `failure` |
+| Receipt found, `receipt.minPriceCoverage` declared but not a fraction in `(0, 1]` | `failure` |
 | Receipt found and over a cap in `.tokenflow/policy.yaml` | `failure` |
 
 A pull request opened before its note is pushed gets a `neutral` check
@@ -69,12 +70,17 @@ with no priced turns, or with no changed-line cost, reports the cap as "not
 evaluated" instead of guessing. Partial or missing price coverage is not a
 pass: the check is `neutral` and the summary names the coverage. GitHub
 treats `neutral` as passing. Set `receipt.minPriceCoverage` to a fraction in
-`(0, 1]` (for example `0.9`) to fail the check when coverage is below that
-floor. Unknown coverage cannot prove the floor and is not treated as `0`.
-Leave the key unset to keep today's default. The GitHub Action reports the
-same gap in the comment and still exits 0 unless the priced sum is already
-over the cap, unless `min-price-coverage` is set. A missing, unreadable or
-malformed `policy.yaml` means no cap, never a failed check.
+`(0, 1]` (for example `0.9`, or the quoted string `"0.9"`) to fail the check
+when coverage is below that floor. Unknown coverage cannot prove the floor
+and is not treated as `0`. A declared value that is not in that range
+(`90`, `90%`, `0`, or a typo) fails the check rather than turning the floor
+off. Leave the key unset to keep today's default. A missing or invalid
+receipt is not caught by the floor: the check stays `neutral`. The GitHub
+Action reports the same gap in the comment and still exits 0 unless the
+priced sum is already over the cap, unless `min-price-coverage` is set.
+The App reads `.tokenflow/policy.yaml` at the pull request head SHA, the
+same ref already used for the cost caps. A missing, unreadable or malformed
+`policy.yaml` means no cap, never a failed check.
 
 Note that `guard:` in the same file is a different thing: those are per-session
 live thresholds for the hook on a developer's machine, and they are never read

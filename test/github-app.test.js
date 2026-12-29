@@ -452,7 +452,7 @@ test('github-app: readRepoCap reads the receipt block at the head ref', async ()
   const yaml = 'guard:\n  maxCostUsd: 99\nreceipt:\n  maxCostUsd: 25\n  maxCostPer100Lines: 4\n';
   await withMock({ policyYaml: yaml }, async (mock) => {
     const cap = await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA });
-    assert.deepEqual(cap, { maxCostUsd: 25, maxCostPer100Lines: 4, minPriceCoverage: null });
+    assert.deepEqual(cap, { maxCostUsd: 25, maxCostPer100Lines: 4, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
     const call = mock.calls.at(-1);
     assert.equal(call.pathname, `/repos/${OWNER}/${REPO}/contents/${POLICY_PATH}`);
     assert.equal(call.query.ref, HEAD_SHA, 'the policy is read at the commit under review, not at the default branch');
@@ -462,33 +462,50 @@ test('github-app: readRepoCap reads the receipt block at the head ref', async ()
 test('github-app: guard.maxCostUsd is never mistaken for a receipt cap', async () => {
   await withMock({ policyYaml: 'guard:\n  maxCostUsd: 5\n' }, async (mock) => {
     const cap = await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA });
-    assert.deepEqual(cap, { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null });
+    assert.deepEqual(cap, { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   });
 });
 
 test('github-app: a missing, malformed or non-positive policy all mean no cap', async () => {
   await withMock({ policyYaml: null }, async (mock) => {
     assert.deepEqual(await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA }),
-      { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null });
+      { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   });
   await withMock({ policyYaml: 'receipt:\n  *bad-anchor\n' }, async (mock) => {
     assert.deepEqual(await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA }),
-      { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null });
+      { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   });
   await withMock({ policyYaml: 'receipt:\n  maxCostUsd: 0\n  maxCostPer100Lines: -3\n' }, async (mock) => {
     assert.deepEqual(await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA }),
-      { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null });
+      { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   });
   await withMock({ policyYaml: 'receipt:\n  maxCostUsd: "25"\n' }, async (mock) => {
     assert.deepEqual(await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA }),
-      { maxCostUsd: 25, maxCostPer100Lines: null, minPriceCoverage: null });
+      { maxCostUsd: 25, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   });
 });
 
 test('github-app: readRepoCap reads receipt.minPriceCoverage', async () => {
   await withMock({ policyYaml: 'receipt:\n  maxCostUsd: 5\n  minPriceCoverage: 0.9\n' }, async (mock) => {
     assert.deepEqual(await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA }),
-      { maxCostUsd: 5, maxCostPer100Lines: null, minPriceCoverage: 0.9 });
+      { maxCostUsd: 5, maxCostPer100Lines: null, minPriceCoverage: 0.9, minPriceCoverageInvalid: false, minPriceCoverageRaw: 0.9 });
+  });
+});
+
+test('github-app: a quoted receipt.minPriceCoverage "0.9" is accepted', async () => {
+  await withMock({ policyYaml: 'receipt:\n  minPriceCoverage: "0.9"\n' }, async (mock) => {
+    const cap = await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA });
+    assert.equal(cap.minPriceCoverage, 0.9);
+    assert.equal(cap.minPriceCoverageInvalid, false);
+  });
+});
+
+test('github-app: an invalid receipt.minPriceCoverage is reported rather than treated as no floor', async () => {
+  await withMock({ policyYaml: 'receipt:\n  maxCostUsd: 5\n  minPriceCoverage: 90\n' }, async (mock) => {
+    const cap = await readRepoCap({ apiUrl: mock.url, token: 't', owner: OWNER, repo: REPO, ref: HEAD_SHA });
+    assert.equal(cap.minPriceCoverage, null);
+    assert.equal(cap.minPriceCoverageInvalid, true);
+    assert.equal(cap.minPriceCoverageRaw, 90);
   });
 });
 
@@ -638,6 +655,16 @@ test('github-app: a fully priced receipt still succeeds when minPriceCoverage is
   assert.equal(full.conclusion, 'success');
 });
 
+test('github-app: an invalid minPriceCoverage fails the check instead of turning the floor off', () => {
+  const invalid = evaluateCap({
+    receipt: receipt({ costUsd: 1, coverage: 1 }),
+    cap: { maxCostUsd: 5, maxCostPer100Lines: null, minPriceCoverage: 90 },
+  });
+  assert.equal(invalid.conclusion, 'failure');
+  assert.match(invalid.output.summary, /not a fraction in \(0, 1\]/);
+  assert.match(invalid.output.title, /Invalid receipt\.minPriceCoverage/);
+});
+
 test('github-app: unknown coverage cannot prove minPriceCoverage and is not treated as 0', () => {
   const unknown = evaluateCap({
     receipt: receipt({ costUsd: 1, coverage: null }),
@@ -745,6 +772,30 @@ test('github-app: 10% priced coverage stays neutral when minPriceCoverage is uns
       event: 'pull_request', deliveryId: 'cov-off', payload: prPayload(), app: app({ apiUrl: mock.url }),
     });
     assert.equal(out.outcome, 'neutral');
+    assert.equal(state.checkRuns[0].conclusion, 'neutral');
+  });
+});
+
+test('github-app: an invalid minPriceCoverage in policy.yaml fails the check', async () => {
+  await withMock({ policyYaml: 'receipt:\n  maxCostUsd: 25\n  minPriceCoverage: "90%"\n' }, async (mock, state) => {
+    const out = await handleWebhook({
+      event: 'pull_request', deliveryId: 'cov-bad', payload: prPayload(), app: app({ apiUrl: mock.url }),
+    });
+    assert.equal(out.outcome, 'failure');
+    assert.equal(state.checkRuns[0].conclusion, 'failure');
+    assert.match(state.checkRuns[0].output.summary, /not a fraction in \(0, 1\]/);
+  });
+});
+
+test('github-app: a missing receipt stays neutral even when minPriceCoverage is declared', async () => {
+  await withMock({
+    noteEntries: [],
+    policyYaml: 'receipt:\n  minPriceCoverage: 0.9\n',
+  }, async (mock, state) => {
+    const out = await handleWebhook({
+      event: 'pull_request', deliveryId: 'cov-missing', payload: prPayload(), app: app({ apiUrl: mock.url }),
+    });
+    assert.equal(out.outcome, 'neutral (no-note)');
     assert.equal(state.checkRuns[0].conclusion, 'neutral');
   });
 });

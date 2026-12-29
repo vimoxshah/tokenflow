@@ -8,10 +8,12 @@ All notable changes to TokenFlow are recorded here. Versions follow
 ### Added
 
 - The GitHub Action exposes a `price-coverage` output (the receipt's priced-turn
-  share, or empty when coverage is unknown). `min-price-coverage` and
-  `receipt.minPriceCoverage` can fail the Action job or the GitHub App check
-  when coverage is below that floor. Both stay off by default, so incomplete
-  coverage still reports without failing a required check.
+  share, or empty when coverage is unknown or no usable receipt was found).
+  `min-price-coverage` and `receipt.minPriceCoverage` can fail the Action job
+  or the GitHub App check when coverage is below that floor. Both stay off by
+  default, so incomplete coverage still reports without failing a required
+  check. An invalid declared floor fails visibly instead of turning the gate
+  off. Quoted values such as `"0.9"` are accepted.
 
 ### Fixed
 

@@ -195,6 +195,21 @@ test('loadRepoPolicy: parses a receipt block alongside guard, and rejects an unk
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('loadRepoPolicy: a quoted minPriceCoverage "0.9" is accepted as 0.9', () => {
+  const root = makeRepo();
+  writePolicy(root, [
+    'receipt:',
+    '  minPriceCoverage: "0.9"',
+    '',
+  ].join('\n'));
+
+  const p = loadRepoPolicy(root);
+  assert.equal(p.receipt.minPriceCoverage, 0.9);
+  assert.equal(p.errors.length, 0);
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('loadRepoPolicy: minPriceCoverage outside (0, 1] is reported and left out', () => {
   const root = makeRepo();
   writePolicy(root, [

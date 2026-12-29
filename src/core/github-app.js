@@ -360,16 +360,33 @@ function positiveNumber(v) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** True when a coverage-floor value was actually declared. */
+function floorDeclared(v) {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'string' && v.trim() === '') return false;
+  return true;
+}
+
 /**
  * A coverage floor as a fraction in (0, 1], matching `receipt.coverage`.
- * Mirrors the Action's reader so a floor written as `"0.5"` means the same
- * thing on both paths. Anything else means the floor is off.
+ * Quoted numeric strings such as `"0.5"` are accepted, matching the Action
+ * and `src/core/policy.js`.
  */
 function coverageFraction(v) {
   if (typeof v === 'number') return Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
   if (typeof v !== 'string' || v.trim() === '') return null;
-  const n = Number(v);
+  const n = Number(v.trim());
   return Number.isFinite(n) && n > 0 && n <= 1 ? n : null;
+}
+
+/**
+ * @param {*} v
+ * @returns {{declared:boolean, invalid:boolean, value:number|null, raw:*}}
+ */
+function parseCoverageFloor(v) {
+  if (!floorDeclared(v)) return { declared: false, invalid: false, value: null, raw: v };
+  const value = coverageFraction(v);
+  return { declared: true, invalid: value === null, value, raw: v };
 }
 
 /**
@@ -393,12 +410,14 @@ function coverageFraction(v) {
  * A missing, unreadable or malformed file means no cap, never a failed
  * check — the same posture `loadRepoPolicy` takes toward a broken policy.
  * `minPriceCoverage` is off unless declared: incomplete coverage then stays
- * `neutral`, matching the previous default.
+ * `neutral`, matching the previous default. A declared value that is not a
+ * fraction in (0, 1] is invalid and fails the check rather than turning the
+ * floor off.
  * @param {{apiUrl?:string, token:string, owner:string, repo:string, ref?:string|null, fetchImpl?:typeof fetch}} opt
- * @returns {Promise<{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage:number|null}>}
+ * @returns {Promise<{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage:number|null, minPriceCoverageInvalid:boolean, minPriceCoverageRaw:*}>}
  */
 export async function readRepoCap({ apiUrl = DEFAULT_API_URL, token, owner, repo, ref = null, fetchImpl = fetch }) {
-  const none = { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null };
+  const none = { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null };
   const url = `${repoBase(apiUrl, owner, repo)}/contents/${POLICY_PATH}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`;
 
   let file;
@@ -417,10 +436,13 @@ export async function readRepoCap({ apiUrl = DEFAULT_API_URL, token, owner, repo
   }
   const receipt = doc && typeof doc === 'object' && !Array.isArray(doc) && doc.receipt
     && typeof doc.receipt === 'object' && !Array.isArray(doc.receipt) ? doc.receipt : {};
+  const floor = parseCoverageFloor(receipt.minPriceCoverage);
   return {
     maxCostUsd: positiveNumber(receipt.maxCostUsd),
     maxCostPer100Lines: positiveNumber(receipt.maxCostPer100Lines),
-    minPriceCoverage: coverageFraction(receipt.minPriceCoverage),
+    minPriceCoverage: floor.value,
+    minPriceCoverageInvalid: floor.invalid,
+    minPriceCoverageRaw: floor.declared ? floor.raw : null,
   };
 }
 
@@ -528,7 +550,7 @@ const money = (v) => usd(v, 'not priced');
  * When `cap.minPriceCoverage` is set, coverage below that floor is a failure
  * rather than `neutral`. Unknown coverage cannot prove the floor and is not
  * treated as 0. With the floor unset, incomplete coverage stays `neutral`.
- * @param {{receipt:object, cap:{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage?:number|null}}} opt
+ * @param {{receipt:object, cap:{maxCostUsd:number|null, maxCostPer100Lines:number|null, minPriceCoverage?:number|null, minPriceCoverageInvalid?:boolean, minPriceCoverageRaw?:*}}} opt
  * @returns {{conclusion:'success'|'failure'|'neutral', output:{title:string, summary:string}, breaches:string[], details:string[]}}
  */
 export function evaluateCap({ receipt, cap }) {
@@ -537,7 +559,8 @@ export function evaluateCap({ receipt, cap }) {
   const cost = typeof receipt.costUsd === 'number' && Number.isFinite(receipt.costUsd) ? receipt.costUsd : null;
   const per100 = typeof receipt.costPer100Lines === 'number' && Number.isFinite(receipt.costPer100Lines) ? receipt.costPer100Lines : null;
   const coverage = typeof receipt.coverage === 'number' && Number.isFinite(receipt.coverage) ? receipt.coverage : null;
-  const minPriceCoverage = coverageFraction(cap.minPriceCoverage);
+  const floor = parseCoverageFloor(cap.minPriceCoverageInvalid ? cap.minPriceCoverageRaw : cap.minPriceCoverage);
+  const minPriceCoverage = floor.invalid ? null : floor.value;
   const incomplete = coverage === null ? cost !== null : coverage < 1;
   const belowMin = minPriceCoverage !== null && (coverage === null || coverage < minPriceCoverage);
   const coveragePct = coverage === null ? null : coveragePctLabel(coverage);
@@ -581,6 +604,9 @@ export function evaluateCap({ receipt, cap }) {
       ? 'Price coverage is unknown; unpriced turns are excluded from the estimate.'
       : `Price coverage is ${coveragePct}% of turns; unpriced turns are excluded from the estimate.`);
   }
+  if (floor.invalid) {
+    breaches.push(`\`receipt.minPriceCoverage\` in \`${POLICY_PATH}\` is ${JSON.stringify(floor.raw)}, which is not a fraction in (0, 1].`);
+  }
   if (belowMin) {
     breaches.push(coverage === null
       ? `Price coverage is unknown, so the ${minCoveragePct}% \`receipt.minPriceCoverage\` floor in \`${POLICY_PATH}\` cannot be proved.`
@@ -592,16 +618,18 @@ export function evaluateCap({ receipt, cap }) {
 
   const overCap = breaches.some((b) => /maxCost/.test(b));
   const headline = cost === null ? 'Receipt attached, no priced turns'
-    : incomplete && !overCap && !belowMin ? `${money(cost)} estimated on priced turns only`
+    : incomplete && !overCap && !belowMin && !floor.invalid ? `${money(cost)} estimated on priced turns only`
       : `${money(cost)} estimated`;
   // Partial or missing price coverage is not a pass. The check is neutral
   // rather than a failure unless a coverage floor is declared: GitHub treats
   // `neutral` as passing, so a required check that must reject thin coverage
-  // has to opt into `receipt.minPriceCoverage`.
+  // has to opt into `receipt.minPriceCoverage`. An invalid declared floor
+  // fails rather than silently turning the gate off.
   const conclusion = breaches.length ? 'failure' : (anyIncomplete || priceNotEvaluated) ? 'neutral' : 'success';
   const title = overCap ? `Over this repository's cap: ${money(cost)}`
-    : belowMin ? (coveragePct === null ? 'Price coverage unknown' : `Price coverage ${coveragePct}% is below the declared floor`)
-      : headline;
+    : floor.invalid ? 'Invalid receipt.minPriceCoverage'
+      : belowMin ? (coveragePct === null ? 'Price coverage unknown' : `Price coverage ${coveragePct}% is below the declared floor`)
+        : headline;
   return {
     conclusion,
     output: {

@@ -71,8 +71,11 @@ note: "This repo's sessions run long, reasoning-heavy refactors, not chat."
 `receipt.maxCostUsd`, `receipt.maxCostPer100Lines` and `receipt.minPriceCoverage`
 are a contract with the GitHub Action and App streams (see
 `receipts-on-github.md`): those names are read directly off the parsed policy
-file and are never renamed. `minPriceCoverage` is a fraction in `(0, 1]`.
-Leave it unset to keep incomplete coverage from failing a required check.
+file and are never renamed. `minPriceCoverage` is a fraction in `(0, 1]`;
+a quoted `"0.9"` is accepted. Leave it unset to keep incomplete coverage
+from failing a required check. A declared value outside that range is
+reported here and, on the Action and App paths, fails the check rather
+than turning the floor off.
 They are NOT merged into the guard's effective policy: there is no personal
 "receipt" layer to ceiling against, and the in-session guard only ever
 reads the five `guard:` keys.

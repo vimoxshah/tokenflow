@@ -50,9 +50,16 @@ function isPositiveNumber(v) {
   return typeof v === 'number' && Number.isFinite(v) && v > 0;
 }
 
-/** A coverage floor: a fraction in (0, 1], matching receipt.coverage. */
-function isCoverageFraction(v) {
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1;
+/**
+ * A coverage floor: a fraction in (0, 1], matching receipt.coverage.
+ * Quoted numeric strings such as `"0.9"` are accepted, matching the Action
+ * and App readers.
+ */
+function parseCoverageFraction(v) {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
+  if (typeof v !== 'string' || v.trim() === '') return null;
+  const n = Number(v.trim());
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : null;
 }
 
 /** Where the cached org policy lives: `<TOKENFLOW_HOME>/policy/org.yaml`. */
@@ -78,10 +85,13 @@ function parseKeyedBlock(raw, keys, blockName, label, errors) {
     if (!keys.includes(k)) { errors.push(`${label}: unknown ${blockName} key "${k}"`); continue; }
     if (v === null || v === undefined) continue; // not declared
     if (k === 'minPriceCoverage') {
-      if (!isCoverageFraction(v)) {
+      const fraction = parseCoverageFraction(v);
+      if (fraction === null) {
         errors.push(`${label}: ${blockName}.${k} must be a number greater than 0 and at most 1, got ${JSON.stringify(v)}`);
         continue;
       }
+      out[k] = fraction;
+      continue;
     } else if (!isPositiveNumber(v)) {
       errors.push(`${label}: ${blockName}.${k} must be a positive number, got ${JSON.stringify(v)}`);
       continue;

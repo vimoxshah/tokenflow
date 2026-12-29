@@ -425,7 +425,7 @@ test('run: a per-100-lines cap on a receipt with a matched PR is evaluated', asy
 test('readPolicyCaps: a missing file means no cap for either key', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-policycaps-'));
   try {
-    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null });
+    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -435,7 +435,7 @@ test('readPolicyCaps: reads both receipt keys, ignoring an unrelated guard block
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-policycaps-'));
   try {
     writePolicyFile(tmp, ['guard:', '  maxCostUsd: 999', 'receipt:', '  maxCostUsd: 10', '  maxCostPer100Lines: 2', ''].join('\n'));
-    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: 10, maxCostPer100Lines: 2, minPriceCoverage: null });
+    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: 10, maxCostPer100Lines: 2, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -445,7 +445,7 @@ test('readPolicyCaps: a negative or non-numeric declared value is treated as no 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-policycaps-'));
   try {
     writePolicyFile(tmp, ['receipt:', '  maxCostUsd: -5', '  maxCostPer100Lines: "not a number"', ''].join('\n'));
-    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null });
+    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -457,7 +457,7 @@ test('readPolicyCaps: a file parseYaml cannot parse at all is treated as no cap,
     // A flow mapping: parseYaml throws ("flow mappings are not supported").
     writePolicyFile(tmp, 'receipt: {maxCostUsd: 1}\n');
     assert.doesNotThrow(() => readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }));
-    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null });
+    assert.deepEqual(readPolicyCaps({ cwd: tmp, policyFile: '.tokenflow/policy.yaml' }), { maxCostUsd: null, maxCostPer100Lines: null, minPriceCoverage: null, minPriceCoverageInvalid: false, minPriceCoverageRaw: null });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -593,6 +593,94 @@ test('run: min-price-coverage is read from the policy file when the input is emp
 
   const result = await run({ env: baseEnv(eventPath), fetchImpl, cwd: repo });
   assert.equal(result.failJob, true);
+});
+
+test('run: an invalid min-price-coverage input fails the job and does not fall through to policy', async (t) => {
+  const { tmp, repo, sha } = makeRepo({ withNote: true });
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writePolicyFile(repo, ['receipt:', '  maxCostUsd: 5', '  minPriceCoverage: 0.5', ''].join('\n'));
+  const eventPath = makeEventFile(tmp, { sha, number: 25 });
+  const { fetchImpl, calls } = fakeFetch([]);
+
+  for (const bad of ['90', '90%', '0', '1.5', 'nope']) {
+    const result = await run({
+      env: { ...baseEnv(eventPath), 'INPUT_MIN-PRICE-COVERAGE': bad },
+      fetchImpl,
+      cwd: repo,
+    });
+    assert.equal(result.failJob, true, `invalid input ${bad} must fail the job`);
+    assert.match(result.verdict, /not a fraction in \(0, 1\]/);
+  }
+  assert.match(calls.at(-1).body.body, /\*\*Invalid price-coverage floor\*\*/);
+});
+
+test('run: an invalid receipt.minPriceCoverage in the policy file fails the job', async (t) => {
+  const { tmp, repo, sha } = makeRepo({ withNote: true });
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writePolicyFile(repo, ['receipt:', '  maxCostUsd: 5', '  minPriceCoverage: 90', ''].join('\n'));
+  const eventPath = makeEventFile(tmp, { sha, number: 26 });
+  const { fetchImpl } = fakeFetch([]);
+
+  const result = await run({ env: baseEnv(eventPath), fetchImpl, cwd: repo });
+  assert.equal(result.failJob, true);
+  assert.match(result.verdict, /not a fraction in \(0, 1\]/);
+});
+
+test('run: a quoted policy floor "0.9" is accepted', async (t) => {
+  const { tmp, repo, sha } = makeRepo({
+    withNote: true,
+    receiptOverrides: { costUsd: 1, coverage: 0.1, models: [{ model: 'Claude Opus 5', costUsd: 1, share: 1 }] },
+  });
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writePolicyFile(repo, ['receipt:', '  maxCostUsd: 5', '  minPriceCoverage: "0.9"', ''].join('\n'));
+  const eventPath = makeEventFile(tmp, { sha, number: 27 });
+  const { fetchImpl } = fakeFetch([]);
+
+  const result = await run({ env: baseEnv(eventPath), fetchImpl, cwd: repo });
+  assert.equal(result.failJob, true, 'quoted 0.9 is a real floor, and 10% coverage is below it');
+  assert.match(result.verdict, /below the 90% minimum/);
+});
+
+test('run: fail-on-over-budget false does not disable the coverage floor', async (t) => {
+  const { tmp, repo, sha } = makeRepo({
+    withNote: true,
+    receiptOverrides: { costUsd: 1, coverage: 0.1, models: [{ model: 'Claude Opus 5', costUsd: 1, share: 1 }] },
+  });
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const eventPath = makeEventFile(tmp, { sha, number: 28 });
+  const { fetchImpl } = fakeFetch([]);
+
+  const result = await run({
+    env: {
+      ...baseEnv(eventPath),
+      'INPUT_MAX-USD': '5',
+      'INPUT_MIN-PRICE-COVERAGE': '0.5',
+      'INPUT_FAIL-ON-OVER-BUDGET': 'false',
+    },
+    fetchImpl,
+    cwd: repo,
+  });
+  assert.equal(result.failJob, true);
+});
+
+test('run: a missing receipt writes an empty price-coverage output and is not caught by the floor', async (t) => {
+  const { tmp, repo, sha } = makeRepo({ withNote: false });
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const eventPath = makeEventFile(tmp, { sha, number: 29 });
+  const { fetchImpl, calls } = fakeFetch([]);
+  const outputFile = path.join(tmp, 'output.txt');
+
+  const result = await run({
+    env: { ...baseEnv(eventPath), 'INPUT_MIN-PRICE-COVERAGE': '0.9', GITHUB_OUTPUT: outputFile },
+    fetchImpl,
+    cwd: repo,
+  });
+  assert.equal(result.posted, false);
+  assert.equal(result.failJob, false, 'a missing receipt is not judged against the coverage floor');
+  assert.equal(calls.length, 0);
+  const output = fs.readFileSync(outputFile, 'utf8');
+  assert.match(output, /^price-coverage=$/m);
+  assert.match(output, /^cost-usd=$/m);
 });
 
 test('coverageBelowMin: unknown coverage cannot prove a declared floor, and is not treated as 0', () => {
