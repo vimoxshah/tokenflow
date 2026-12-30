@@ -11,9 +11,8 @@
  * fetches them from /api/session and degrades to the picker plus an empty
  * state in a saved snapshot, which has no server to ask.
  *
- * Cost here is estimated in the browser from the same price book the Cost tab
- * uses, never from a stored total, and an unpriced turn stays null all the way
- * to the screen.
+ * Use the reporting view's turn prices, with a price-book fallback only for
+ * older responses that do not carry an amount field.
  */
 import { el, svg, niceTicks, tooltip, tipBody, timeSeries, compositionBar, legend, areaGradient } from '../charts.js';
 import { buildPriceBook } from '../../core/pricing.js';
@@ -126,7 +125,11 @@ export function view(ctx) {
     return root;
   }
 
-  root.appendChild(waterfallCard(ctx, series, sum));
+  const measured = records.filter(r => r.measured && r.reportedUsd != null).length;
+  const basis = measured ? (sum.priced > measured ? 'mixed' : 'measured') : (sum.priced ? 'estimated' : 'unknown');
+  const prefix = st.data.pricingState === 'stale' ? 'stale ' : '';
+  const label = prefix + (sum.unpriced && sum.priced ? 'partial ' : '') + basis;
+  root.appendChild(waterfallCard(ctx, series, sum, label));
   root.appendChild(contextCard(ctx, series, sum));
   root.appendChild(fanOutCard(ctx, series));
   root.appendChild(stepCard(ctx, series));
@@ -214,7 +217,7 @@ function pickerCard(ctx) {
 
 function pickHead() {
   const head = el('div', { class: 'anatomy-row anatomy-row-head' });
-  for (const [text, cls] of [['Session', ''], ['Project', ''], ['Branch', ''], ['Date', ''], ['Model', ''], ['Turns', 'num'], ['Cost (est.)', 'num']]) {
+  for (const [text, cls] of [['Session', ''], ['Project', ''], ['Branch', ''], ['Date', ''], ['Model', ''], ['Turns', 'num'], ['Priced spend', 'num']]) {
     head.appendChild(el('span', { class: cls, text }));
   }
   return head;
@@ -230,7 +233,7 @@ function pickRow(ctx, s) {
     el('span', { text: s.d ? shortDate(s.d) : 'n/a' }),
     el('span', { class: 'anatomy-model', text: s.m || 'n/a', title: s.m || 'Not available' }),
     el('span', { class: 'num', text: int(s.req, 'n/a') }),
-    el('span', { class: 'num', text: usd(s.cost, 'n/a') }),
+    el('span', { class: 'num', text: s.cost || s.measuredTurns || s.estimatedTurns ? usd(s.cost, 'n/a') : 'n/a', title: s.pricingLabel || 'Coverage unknown. Open the session for details.' }),
   ];
   // A saved file cannot fetch the turns, so its rows are readable, not clickable.
   const row = el(ctx.snapshot ? 'div' : 'button', {
@@ -362,12 +365,12 @@ function waterfall(ctx, series, w) {
   return wrap;
 }
 
-function waterfallCard(ctx, series, sum) {
+function waterfallCard(ctx, series, sum, label) {
   const { usd, int, relativeTime } = ctx.fmt;
   const st = state(ctx);
   const parts = [
     `${int(series.length)} turns`,
-    `${usd(sum.cost, 'n/a')} estimated`,
+    `${usd(sum.cost, 'n/a')} ${label}`,
   ];
   if (sum.unpriced) parts.push(`${int(sum.unpriced)} turns unpriced`);
   if (st.data.truncated) parts.push(`showing the first ${int(st.data.returned)} of ${int(st.data.total)}`);
@@ -376,7 +379,7 @@ function waterfallCard(ctx, series, sum) {
   return ctx.chartCard(
     'anatomy-waterfall',
     'Cost waterfall',
-    `${parts.join(' · ')}. Each bar is one turn, stacked on the running total. Estimated from the price table, never from a vendor invoice.`,
+    `${parts.join(' · ')}. Each bar is one turn, stacked on the running total. Mixed includes measured amounts and estimates.`,
     (w) => waterfall(ctx, series, w),
     {
       columns: [
@@ -463,7 +466,7 @@ function fanOutCard(ctx, series) {
   const note = f.grouped
     ? 'Subagent turns are grouped by position. The logs record no parent link.'
     : 'Built from the parent link the source recorded.';
-  const basis = f.shareBasis === 'cost' ? 'share of estimated cost' : 'share of turns (no turn in this session is priced)';
+  const basis = f.shareBasis === 'cost' ? 'share of priced cost' : 'share of turns (no turn in this session is priced)';
 
   if (f.grouped) {
     const segments = f.groups.map((g) => ({

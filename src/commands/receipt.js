@@ -26,7 +26,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { paths, loadConfig } from '../core/config.js';
-import { Store, decodeRecord, readJson } from '../core/store.js';
+import { reportingStore } from '../core/reconcile.js';
+import { decodeRecord, readJson } from '../core/store.js';
 import { buildPriceBook } from '../core/pricing.js';
 import { MEASUREMENT } from '../core/schema.js';
 import { repoRootOf, makeRepoResolver } from '../core/repo.js';
@@ -59,11 +60,11 @@ function monthsBetween(from, to) {
 
 /**
  * Stream the store's primary records, decoded, within an optional date window.
- * @param {{from?:string|null, to?:string|null, store?:Store}} [opt]
+ * @param {{from?:string|null, to?:string|null, store?:import('../core/store.js').Store}} [opt]
  * @returns {object[]}
  */
 export function loadPrimaryRecords(opt = {}) {
-  const store = opt.store || new Store();
+  const store = opt.store || reportingStore();
   const months = monthsBetween(opt.from, opt.to);
   const out = [];
   store.scanRecords((o) => {

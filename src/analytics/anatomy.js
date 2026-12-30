@@ -405,6 +405,7 @@ function isSubagent(r) {
 }
 
 function priceOf(r, book, tok) {
+  if (Object.hasOwn(r, 'reportedUsd')) return Number.isFinite(r.reportedUsd) ? r.reportedUsd : null;
   if (!book) return null;
   const est = estimateCost({
     input_tokens: tok.input,

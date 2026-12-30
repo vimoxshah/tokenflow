@@ -1617,7 +1617,7 @@ function viewReceipts() {
   const unattributed = R.repos.reduce((a, r) => a + (r.unattributed.cost ?? 0), 0);
 
   const box = el('div', { class: 'cards' });
-  const heroCard = kpi('Attributed to a branch', pct(R.totals.attributedShare, 0), `${usd(R.totals.attributedCost)} of ${usd(R.totals.cost)} estimated`, { hero: true, title: 'Share of estimated spend whose turns ran on a named branch. The rest ran on a detached HEAD or with no branch recorded.' });
+  const heroCard = kpi('Attributed to a branch', pct(R.totals.attributedShare, 0), `${usd(R.totals.attributedCost)} of ${usd(R.totals.cost)} ${R.pricing?.pricingLabel || 'est.'}`, { hero: true, title: 'Share of priced spend whose turns ran on a named branch. The rest ran on a detached HEAD or with no branch recorded.' });
   heroCard.classList.add('wide');
   box.appendChild(heroCard);
   box.appendChild(kpi('Branches', int(R.totals.branches), `${int(R.repos.length)} repositor${R.repos.length === 1 ? 'y' : 'ies'}`));
@@ -1639,7 +1639,7 @@ function viewReceipts() {
         el('span', { class: 'branch-name', text: b.key }),
         b.longLived ? el('span', { class: 'badge', text: 'long-lived', title: 'A branch that lives forever: this is a receipt for a period of work on it, not for one change.' }) : null,
       ]) },
-      { key: 'cost', label: 'Spend', value: (b) => (b.cost === null ? null : usd(b.cost)), title: 'Estimated from the price table; unpriced turns excluded' },
+      { key: 'cost', label: 'Spend', value: (b) => (b.cost === null ? null : usd(b.cost) + ' ' + (b.pricingLabel || 'est.')), title: 'Mixed includes estimates and measured amounts. Partial excludes unpriced turns.' },
       { key: 'contextShare', label: 'Context', value: (b) => (b.contextShare === null ? null : pct(b.contextShare, 0)), title: 'Share of spend that paid to re-send earlier context (cache reads + writes)' },
       { key: 'sessions', label: 'Sessions' },
       { key: 'turns', label: 'Turns' },
@@ -1648,9 +1648,9 @@ function viewReceipts() {
     ];
     const tbl = table(columns, rows, { onRowClick: (b) => receiptDetail(repo, b), emptyText: 'No attributed branches in this repository.' });
     const hint = [
-      `${usd(repo.cost)} · ${int(repo.branches.length)} branch${repo.branches.length === 1 ? '' : 'es'}`,
+      `${usd(repo.cost)} ${repo.pricingLabel || ''} · ${int(repo.branches.length)} branch${repo.branches.length === 1 ? '' : 'es'}`,
       repo.medianBranchCost !== null ? `median ${usd(repo.medianBranchCost)}` : null,
-      repo.unattributed.turns ? `unattributed ${usd(repo.unattributed.cost)} across ${int(repo.unattributed.sessions)} session${repo.unattributed.sessions === 1 ? '' : 's'}` : null,
+      repo.unattributed.turns ? `unattributed ${usd(repo.unattributed.cost)} ${repo.unattributed.pricingLabel || ''} across ${int(repo.unattributed.sessions)} session${repo.unattributed.sessions === 1 ? '' : 's'}` : null,
       repo.branches.length > rows.length ? `showing the top ${rows.length}` : null,
     ].filter(Boolean).join(' · ');
     root.appendChild(card(repo.repo, hint, tbl));
@@ -1672,7 +1672,7 @@ function receiptDetail(repo, b) {
 
   body.appendChild(el('div', { class: 'receipt-total' }, [
     el('span', { class: 'receipt-amount', text: b.cost === null ? '—' : usd(b.cost) }),
-    el('span', { class: 'receipt-amount-sub', text: b.cost === null ? 'no priced turns' : 'estimated spend on this branch' }),
+    el('span', { class: 'receipt-amount-sub', text: b.cost === null ? 'no priced turns' : (b.pricingLabel || 'est.') + ' spend on this branch' }),
   ]));
 
   if (b.contextShare !== null) {
@@ -1698,7 +1698,7 @@ function receiptDetail(repo, b) {
   if (b.first && b.last) row('Window', `${shortDate(b.first.slice(0, 10))} → ${shortDate(b.last.slice(0, 10))}`);
   if (b.unpricedTurns) row('Unpriced turns', `${int(b.unpricedTurns)} (not in the total)`);
   body.appendChild(dl);
-  body.appendChild(el('p', { class: 'receipt-foot', text: `Estimated locally from the session logs on this machine with price table ${S.bundle.meta.pricingTableVersion}. No prompt or code content was read. ${BRANCH_RECEIPT_SCOPE} To join pull requests, run tokenflow receipt --gh.` }));
+  body.appendChild(el('p', { class: 'receipt-foot', text: `Calculated locally from the session logs on this machine with price table ${S.bundle.meta.pricingTableVersion}. No prompt or code content was read. ${BRANCH_RECEIPT_SCOPE} To join pull requests, run tokenflow receipt --gh.` }));
 
   const copy = btn(BRANCH_RECEIPT_COPY, async () => {
     const md = renderBranchReceiptMarkdown(b, { repo: repo ? repo.repo : undefined, pricingVersion: S.bundle.meta.pricingTableVersion });
@@ -2149,20 +2149,32 @@ function viewCost() {
   const root = el('div', { class: 'grid' });
   root.appendChild(sectionTitle('Cost analysis'));
 
+  const state = S.bundle.meta.pricingState;
+  const uncertain = S.bundle.meta.unverifiedSonnet;
+  if (state === 'stale' || state === 'review') root.appendChild(el('div', { class: 'banner warn',
+    text: state === 'stale' ? 'Stale pricing. Showing saved values. Preview again with tokenflow pricing reconcile.'
+      : uncertain ? `${int(uncertain)} historical Sonnet estimates could not be verified. Saved amounts retained.`
+        : 'Check historical rates with tokenflow pricing reconcile.',
+  }));
+  const partial = c.unpricedRequests > 0;
+  const tokenNote = c.pricedTokens == null
+    ? `Token split unknown for ${int(c.unresolvedTokens)} tokens in mixed groups.`
+    : `${int(c.pricedTokens)} of ${int(c.coverageTokens)} reported tokens on estimated requests.`;
+  const coverageNote = `${int(c.pricedRequests)} of ${int(c.coverageRequests)} requests estimated. ${int(c.unpricedRequests)} outside estimate. ${tokenNote}`;
   if (c.estimated === null && c.measured === null) {
     root.appendChild(el('div', { class: 'banner warn' }, [
-      el('span', { text: 'No cost is shown because no model in this slice has a configured price. Rather than invent a rate, the dashboard leaves cost blank.' }),
+      el('span', { text: 'No estimated cost available. ' + coverageNote }),
       btn('Configure pricing', () => pricingModal(), 'primary sm'),
     ]));
   } else {
     root.appendChild(el('div', { class: 'banner info' }, [
       el('span', { class: 'badge est', text: 'ESTIMATE' }),
-      el('span', { text: c.basisNote }),
+      el('span', { text: coverageNote }),
     ]));
   }
 
   const cards = el('div', { class: 'cards' });
-  cards.appendChild(kpi('Estimated cost', usd(c.estimated), c.coverage === null ? '' : `${pct(c.coverage)} of requests priced`, { hero: true, badge: 'est.', badgeKind: 'est', badgeTitle: 'Computed from a published price table, not from a bill.' }));
+  cards.appendChild(kpi(partial && c.estimated !== null ? 'Partial estimate' : 'Estimated cost', usd(c.estimated), `${int(c.pricedRequests)}/${int(c.coverageRequests)} requests estimated`, { hero: true, badge: 'est.', badgeKind: 'est', badgeTitle: 'Computed from a published price table, not from a bill.' }));
   if (c.measured !== null) {
     cards.appendChild(kpi('Gateway-measured cost', usd(c.measured), 'from proxy billing logs', { badge: 'measured', badgeKind: 'meas', badgeTitle: c.measuredNote || 'Reported by a gateway that actually billed the request. Covers proxy-routed traffic only.' }));
   }
