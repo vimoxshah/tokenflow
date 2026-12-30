@@ -30,6 +30,35 @@ export function calculateEfficiency(totals, { sessions = 0, activeDays = 0, requ
 }
 
 /**
+ * Coverage counts requests contributing to an estimate, not a vendor bill.
+ * The cube has no per-request token split inside a mixed row. Never weight
+ * tokens by request share. Long writes and reasoning are subsets.
+ */
+export function estimateCoverage(rows, ix) {
+  const { m, d } = ix;
+  let requests = 0, pricedRequests = 0, priced = 0, outside = 0, unresolvedTokens = 0;
+  for (const r of rows) {
+    if (r[d.ms] === 'activity') continue;
+    const n = r[m.req], k = r[m.costReq];
+    const volume = r[m.in] + r[m.out] + r[m.cr] + r[m.cw];
+    requests += n;
+    pricedRequests += k;
+    if (k === n) priced += volume;
+    else if (!k) outside += volume;
+    else unresolvedTokens += volume;
+  }
+  const coverageTokens = priced + outside + unresolvedTokens;
+  return {
+    coverageRequests: requests, pricedRequests, unpricedRequests: requests - pricedRequests,
+    priceCoverage: requests ? pricedRequests / requests : null,
+    coverageTokens, unresolvedTokens,
+    pricedTokens: unresolvedTokens ? null : priced,
+    unpricedTokens: unresolvedTokens ? null : outside,
+    tokenPriceCoverage: !unresolvedTokens && coverageTokens ? priced / coverageTokens : null,
+  };
+}
+
+/**
  * Cost analysis with explicit coverage reporting.
  *
  * `coverage` is the fraction of requests in the slice whose model had a price.
@@ -66,8 +95,8 @@ export function calculateCost(totals, { sessions = 0, activeDays = 0, unpriced =
       : null,
     basisNote: est === null && measured === null
       ? 'No pricing configured for any model in this slice.'
-      : coverage !== null && coverage < 0.999
-        ? `Estimate covers ${(coverage * 100).toFixed(1)}% of requests; the rest have no configured price.`
+      : coverage !== null && covered < totals.req
+        ? `Estimate covers ${Math.min(99.9, coverage * 100).toFixed(1)}% of requests (${covered}/${totals.req}). Measured costs are separate.`
         : 'Estimate covers every request in this slice.',
     coverage,
     coveredRequests: covered,

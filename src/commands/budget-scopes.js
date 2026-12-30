@@ -36,7 +36,8 @@
  * from "this repo has never been seen in the store" in the row's note.
  */
 import { paths } from '../core/config.js';
-import { Store, readJson, decodeRecord } from '../core/store.js';
+import { reportingStore } from '../core/reconcile.js';
+import { readJson, decodeRecord } from '../core/store.js';
 import { buildPriceBook } from '../core/pricing.js';
 import { MEASUREMENT } from '../core/schema.js';
 import { makeRepoResolver } from '../core/repo.js';
@@ -146,7 +147,7 @@ export function evaluateScopedBudgets({ config, store, now } = {}) {
   const valid = budgets.filter((b) => b && b.id && b.scope && b.monthlyUsd > 0);
   if (!valid.length) return [];
 
-  const st = store || new Store();
+  const st = store || reportingStore();
   const incomplete = refreshIncomplete(st, cfg);
   const neverRefreshed = !st.state?.lastRefresh;
 

@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
-import { Store, readJson } from './store.js';
+import { reportingStore } from './reconcile.js';
+import { readJson } from './store.js';
 import { paths, loadConfig } from './config.js';
 import { summarizeQuality } from './validate.js';
 import { tzOffsetMinutes } from './schema.js';
@@ -38,7 +39,7 @@ import { readAnnotations } from './annotations.js';
  */
 let receiptsCache = { key: null, value: null };
 export function buildReceiptsForStore(store, pricing, tickets = loadConfig().tickets || {}) {
-  const key = `${store.state.lastRefresh || ''}|${store.state.records || ''}|${JSON.stringify(pricing || {})}|${JSON.stringify(tickets || {})}`;
+  const key = `${store.p?.root}|${store.pricingRevision}|${store.pricingState}|${store.state.lastRefresh || ''}|${store.state.records || ''}|${JSON.stringify(pricing || {})}|${JSON.stringify(tickets || {})}`;
   if (receiptsCache.key === key) return receiptsCache.value;
   const t0 = Date.now();
   const builder = createReceiptBuilder({ book: buildPriceBook(pricing || {}), repoOf: makeRepoResolver(), tickets: tickets || {} });
@@ -65,7 +66,7 @@ export function buildReceiptsForStore(store, pricing, tickets = loadConfig().tic
  *   summaries never read them, so they should not pay seconds for them.
  */
 export function buildBundle({ config = loadConfig(), receipts = true } = {}) {
-  const store = new Store();
+  const store = reportingStore();
   const p = paths();
   const cube = store.cube();
   const sessions = store.sessionList();
@@ -100,6 +101,9 @@ export function buildBundle({ config = loadConfig(), receipts = true } = {}) {
 
   return {
     meta: {
+      pricingState: store.pricingState,
+      unverifiedSonnet: store.unverifiedSonnet,
+      pricingRevision: store.pricingRevision,
       generatedAt: new Date().toISOString(),
       appVersion: readJson(path.join(rootDir(), 'package.json'), {}).version || '0.0.0',
       cubeVersion: cube.version,
@@ -143,7 +147,7 @@ export function buildBundle({ config = loadConfig(), receipts = true } = {}) {
 
 /** Records for the Data Explorer, filtered and paginated server-side. */
 export function queryRecords(q = {}) {
-  const store = new Store();
+  const store = reportingStore();
   const limit = Math.min(Number(q.limit) || 100, 5000);
   const offset = Number(q.offset) || 0;
   const search = (q.search || '').toLowerCase();

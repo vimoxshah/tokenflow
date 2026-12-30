@@ -34,6 +34,25 @@ struct TFStatus: Decodable {
         var cost: Double?
         var costMeasured: Double?
         var sessions: Int?
+        var coverageRequests: Int?
+        var pricedRequests: Int?
+        var unpricedRequests: Int?
+        var pricingState: String?
+        var unverifiedSonnet: Int?
+        var unknownRequests: Int?
+        var measuredRequests: Int?
+        var coverageTokens: Double?
+        var pricedTokens: Double?
+        var unresolvedTokens: Double?
+
+        var todayCostLabel: String? {
+            if let value = cost {
+                let label = unpricedRequests.map { $0 > 0 ? "partial est." : "est." } ?? "est. (coverage unknown)"
+                return "\(money(value)) \(label)" + (pricingState == "stale" ? " (stale)" : "")
+            }
+            if let value = costMeasured { return "\(money(value)) measured" }
+            return nil
+        }
     }
     struct ProviderRow: Decodable {
         var key: String
@@ -41,6 +60,14 @@ struct TFStatus: Decodable {
         var requests: Double?
         var cost: Double?
         var costMeasured: Double?
+        var unpricedRequests: Int?
+        var priceText: String {
+            if let value = cost {
+                return money(value) + ((unpricedRequests ?? 1) > 0 ? " partial" : " est.")
+            }
+            if let value = costMeasured { return money(value) + " measured" }
+            return ""
+        }
     }
     struct LimitState: Decodable {
         var id: String?
@@ -84,7 +111,7 @@ struct TFStatus: Decodable {
     }
     struct LastError: Decodable { var message: String?; var at: String? }
     struct Health: Decodable { var records: Int?; var grade: String? }
-    struct RecentDay: Decodable { var key: String; var total: Double?; var cost: Double?; var active: Bool? }
+    struct RecentDay: Decodable { var key: String; var total: Double?; var cost: Double?; var unpricedRequests: Int?; var active: Bool? }
     struct Milestone: Decodable {
         var id: String?; var type: String?; var icon: String?
         var title: String?; var detail: String?; var date: String?
@@ -138,6 +165,7 @@ struct TFStatus: Decodable {
         var turns: Int?
         var subagentTurns: Int?
         var costUsd: Double?
+        var pricingLabel: String?
         var coverage: Double?
         var contextTokens: Double?
         var contextShare: Double?
@@ -146,7 +174,7 @@ struct TFStatus: Decodable {
 
         enum CodingKeys: String, CodingKey {
             case sessionId, source, provider, model, project, repository, branch
-            case startedAt, lastActivityAt, turns, subagentTurns, costUsd
+            case startedAt, lastActivityAt, turns, subagentTurns, costUsd, pricingLabel
             case coverage, contextTokens, contextShare
             case guardState = "guard"
         }
@@ -162,6 +190,7 @@ struct TFStatus: Decodable {
         var repo: String?
         var branch: String?
         var costUsd: Double?
+        var pricingLabel: String?
         var turns: Int?
         var sessions: Int?
     }
@@ -169,6 +198,7 @@ struct TFStatus: Decodable {
     struct ReceiptsToday: Decodable {
         var asOf: String?
         var totalCostUsd: Double?
+        var pricingLabel: String?
         var items: [ReceiptItem]?
     }
 
@@ -1023,8 +1053,8 @@ struct AppActions {
         // Compact command-center form: "$1.42 | 1.82M tok" when priced,
         // tokens alone when today carries no cost signal.
         let tokenPart = "\(compactTokens(tokens)) tok"
-        if let cost = today.cost ?? today.costMeasured {
-            return ("\(money(cost)) | \(tokenPart)", "cost")
+        if let label = today.todayCostLabel {
+            return ("\(label) | \(tokenPart)", "cost")
         }
         return (tokenPart, "tokens")
     }
@@ -1491,7 +1521,7 @@ private struct HoverBarChart: View {
                 Color.clear.frame(height: 16)
                 if let i = hovered, days.indices.contains(i) {
                     let d = days[i]
-                    Text("\(d.key.dropFirst(5)) · \(compactTokens(d.total)) tok\((d.cost ?? 0) > 0 ? " · \(money(d.cost))" : "")")
+                    Text("\(d.key.dropFirst(5)) · \(compactTokens(d.total)) tok\(d.cost.map { " · " + money($0) + (((d.unpricedRequests ?? 1) > 0) ? " partial" : " est.") } ?? "")")
                         .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 6)
@@ -1539,7 +1569,6 @@ private struct HeroCard: View {
 
     var velocity: TFStatus.VelocityInfo?
 
-    private var cost: Double? { today.cost ?? today.costMeasured }
     private var paceText: String? {
         guard let r = velocity?.ratio, r.isFinite, r > 0 else { return nil }
         return String(format: "⚡ %.1f× your average pace", r)
@@ -1550,8 +1579,8 @@ private struct HeroCard: View {
             HStack(spacing: 6) {
                 Text("TODAY").font(TF.sectionFont).tracking(0.7).foregroundStyle(.secondary)
                 Spacer()
-                if let c = cost {
-                    Text(money(c))
+                if let label = today.todayCostLabel {
+                    Text(label)
                         .font(.system(size: 12.5, weight: .bold).monospacedDigit())
                         .padding(.horizontal, 9).padding(.vertical, 4)
                         .background(Capsule().fill(TF.accent))
@@ -1573,6 +1602,30 @@ private struct HeroCard: View {
                         .background(Capsule().fill(TF.accent.opacity(0.14)))
                         .foregroundColor(TF.accent)
                 }
+            }
+            if let count = today.unverifiedSonnet, count > 0 {
+                Text("\(count) historical Sonnet estimates unverified").font(TF.captionFont).foregroundStyle(.secondary)
+            } else if today.pricingState == "review" {
+                Text("Check historical pricing with tokenflow pricing reconcile").font(TF.captionFont).foregroundStyle(.secondary)
+            }
+            if let excluded = today.unpricedRequests, excluded > 0,
+               let priced = today.pricedRequests, let total = today.coverageRequests {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(priced)/\(total) requests estimated · \(excluded) excluded")
+                    if let unknown = today.unknownRequests, let measured = today.measuredRequests {
+                        Text("\(unknown) unknown · \(measured) measured")
+                    }
+                    if let tokens = today.pricedTokens, let volume = today.coverageTokens {
+                        Text("\(tokens.formatted()) of \(volume.formatted()) reported tokens on estimated requests")
+                    } else if let unresolved = today.unresolvedTokens {
+                        Text("Token split unknown for \(unresolved.formatted()) tokens in mixed groups")
+                    }
+                    if today.cost != nil, let measured = today.costMeasured {
+                        Text("\(money(measured)) measured separately")
+                    }
+                }
+                .font(TF.captionFont).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
             HoverBarChart(days: days)
         }
@@ -1631,7 +1684,7 @@ private struct StatCard: View {
     }
 
     private var costText: String {
-        (slice?.cost ?? slice?.costMeasured).map(money) ?? "—"
+        slice?.todayCostLabel ?? "—"
     }
 }
 
@@ -1642,7 +1695,7 @@ private struct ProviderRow: View {
     var d: TFDensity = .comfortable
 
     private var costText: String {
-        (row.cost ?? row.costMeasured).map(money) ?? ""
+        row.priceText
     }
 
     var body: some View {
@@ -1672,7 +1725,7 @@ private struct SourceRow: View {
     var d: TFDensity = .comfortable
 
     private var costText: String {
-        (row.cost ?? row.costMeasured).map(money) ?? ""
+        row.priceText
     }
 
     var body: some View {
@@ -1699,7 +1752,7 @@ private struct ModelRow: View {
     var d: TFDensity = .comfortable
 
     private var costText: String {
-        (row.cost ?? row.costMeasured).map(money) ?? ""
+        row.priceText
     }
 
     var body: some View {
@@ -2085,12 +2138,13 @@ private struct LiveSessionRow: View {
             ContextGauge(tokens: session.contextTokens, cap: contextCap, d: d)
             VStack(alignment: .trailing, spacing: 1) {
                 Text(session.costUsd.map(money) ?? "n/a").font(d.figure())
+                if let basis = session.pricingLabel { Text(basis).font(d.micro()).foregroundStyle(.secondary) }
                 if let coverage = StatusPresentation.pricingCoverageLabel(session.coverage) {
                     Text(coverage).font(d.micro()).foregroundStyle(.secondary)
                 }
             }
             .frame(minWidth: 46, alignment: .trailing)
-            .help("Estimated spend from priced turns in this snapshot.")
+            .help("Mixed combines measured and estimated costs. Partial excludes unpriced turns.")
         }
         .padding(.horizontal, d.cardPadH).padding(.vertical, d.cardPadV)
         .background(RoundedRectangle(cornerRadius: DesignTokens.radiusSm, style: .continuous)
@@ -2116,8 +2170,10 @@ private struct ReceiptRow: View {
             Spacer(minLength: DesignTokens.space[2])
             Text(item.turns.map { "\($0) turns" } ?? "turns n/a")
                 .font(d.microFigure(.regular)).foregroundStyle(.secondary)
-            Text(item.costUsd.map(money) ?? "n/a")
-                .font(d.figure()).frame(width: 46, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(item.costUsd.map(money) ?? "n/a").font(d.figure())
+                if let basis = item.pricingLabel { Text(basis).font(d.micro()).foregroundStyle(.secondary) }
+            }
         }
         .padding(.vertical, d.cardPadV / 2)
     }
@@ -2350,7 +2406,7 @@ private struct GuardAlertCard: View {
     private var detail: String {
         var bits = [session.project ?? session.repository ?? "a session"]
         if let b = session.branch, !b.isEmpty { bits.append(b) }
-        if let c = session.costUsd, c.isFinite { bits.append(money(c)) }
+        if let c = session.costUsd, c.isFinite { bits.append(money(c) + " " + (session.pricingLabel ?? "")) }
         return bits.joined(separator: " · ")
     }
 
@@ -2755,7 +2811,7 @@ struct MenuContentView: View {
                     }
                 }
                 if let total = receipts.totalCostUsd, total.isFinite {
-                    NoteText("Estimated total for today's activity: \(money(total)).")
+                    NoteText("Today · \(money(total)) \(receipts.pricingLabel ?? "coverage unknown")")
                 }
                 NoteText("Daily branch snapshot, not a merged PR receipt.")
             }

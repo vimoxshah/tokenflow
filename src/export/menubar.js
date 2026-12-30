@@ -50,6 +50,12 @@ export function renderXbar(status, opt = {}) {
   lines.push(
     `Today: ${compactTokens(t.total ?? 0)} tokens${costSuffix(u)} · ${u.requests ?? 0} requests | href=${url}`,
   );
+  if (u.unpricedRequests > 0) {
+    lines.push(`${u.pricedRequests}/${u.coverageRequests} requests estimated · ${u.unpricedRequests} excluded`);
+    lines.push(u.pricedTokens == null ? `Token split unknown for ${u.unresolvedTokens} tokens in mixed groups`
+      : `${u.pricedTokens}/${u.coverageTokens} reported tokens on estimated requests`);
+    if (u.cost != null && u.costMeasured != null) lines.push(`${money(u.costMeasured)} measured separately`);
+  }
   const w = status.usage?.weekToDate || {};
   const m = status.usage?.monthToDate || {};
   lines.push(`Week: ${compactTokens(w.tokens?.total ?? 0)}${costSuffix(w)}`);
@@ -118,7 +124,7 @@ export function renderXbar(status, opt = {}) {
     for (const s of live.slice(0, 3)) {
       const glyph = GLYPH[s.guard?.level] || '';
       const where = s.project || s.repository || s.branch || '';
-      lines.push(`${glyph}${s.model || 'session'}${where ? ` · ${where}` : ''}${s.costUsd != null ? ` · ${money(s.costUsd)}` : ''} | font-size=12`);
+      lines.push(`${glyph}${s.model || 'session'}${where ? ` · ${where}` : ''}${s.costUsd != null ? ` · ${money(s.costUsd)} ${s.pricingLabel || ''}` : ''} | font-size=12`);
     }
   }
 
@@ -150,7 +156,9 @@ export function renderXbar(status, opt = {}) {
 
 function costSuffix(slice) {
   const c = slice?.cost ?? slice?.costMeasured;
-  return c != null ? ` · ${money(c)}` : '';
+  if (c == null) return '';
+  const label = slice.cost == null ? ' measured' : slice.unpricedRequests > 0 ? ' partial est.' : '';
+  return ` · ${money(c)}${label}${slice.pricingState === 'stale' ? ' stale' : ''}`;
 }
 
 /**

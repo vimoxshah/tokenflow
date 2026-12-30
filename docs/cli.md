@@ -595,6 +595,54 @@ fetched, and whether the source is official or third-party — plus the service-
 that get applied per request, and the one premium tier that is deliberately *not* applied
 (long-context).
 
+### `pricing reconcile`
+
+Preview historical Claude 5.6 estimates against saved normalized records. No
+source transcripts are opened. The preview prints primary request counts and
+USD subtotals before and after the proposed correction. Measured USD stays
+separate. Unknown requests contribute no dollar amount.
+
+```sh
+tokenflow pricing reconcile              # read-only JSON preview
+tokenflow pricing reconcile --apply      # enable the validated reporting view
+tokenflow pricing reconcile --rollback   # use the saved amounts again
+```
+
+The compressed summary index in `data/pricing-view.json` is replaced atomically. It affects
+reports, including live status, receipts and the dashboard. It never changes
+the ingestion ledger, stored aggregates or exports of the original events.
+Applying to unchanged history is a no-op. Rollback leaves newly ingested estimates intact.
+Refresh the dashboard and let the updated watcher publish its next snapshot.
+
+Only primary Anthropic events with known token buckets, a supported tier,
+an exact API or global Bedrock model ID, and no matching override qualify.
+The view fills missing estimates and corrects old built-in Sonnet 5.6 read
+rates. Missing cache-write duration, uncertain model names and aggregate
+Astra turns stay unresolved. The estimates represent listed token prices.
+
+The preview and apply each stream the complete normalized history and match
+it to both saved aggregates. Both default to a five-minute deadline, checked
+between chunks and before publishing. Set `--timeout-ms=600000` for ten minutes.
+Cancellation leaves the existing index in use. An interrupted writer can
+leave a temporary file that prevents another apply.
+
+After apply, validation skips unchanged monthly shards. It verifies the
+original bytes of changed shards before reading their new lines. The watcher
+keeps validated additions in memory. A restart uses the last explicit
+checkpoint. Run preview and apply again to advance it after further growth.
+A rewritten prefix, missing history, changed overrides or excess growth
+disables the correction and flags stale pricing. New saved prices remain
+visible. Older Sonnet estimates with uncertain provenance or duration stay
+in saved totals and are flagged for review. Estimates exclude unknown costs.
+
+Limits are 4 GiB of normalized input, 1,200 shards, 5 million active records,
+1 MiB per line, 250,000 cube groups, 150,000 sessions and 256 MiB of metadata.
+The index must fit 128 MiB before compression and 47 MiB encoded. Automatic
+updates allow 64 MiB of new lines and 256 MiB of prefix verification per
+validation. Live validation checks a 15-second deadline between chunks and
+after aggregate comparison. These checks are cooperative, so an individual
+synchronous operation can run longer than the deadline.
+
 ### `pricing diff`
 Compares a candidate price table to the current effective one (the overrides file layered on the
 built-in table, same as every other command resolves it) and prints what would change: models
