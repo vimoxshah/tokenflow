@@ -92,10 +92,25 @@ export function splitCost(rec, book) {
 
 // ------------------------------------------------------------ accumulate ---
 
+export function priceCounts() {
+  return { estimatedTurns: 0, measuredTurns: 0, unknownTurns: 0, estimatedUsd: 0, measuredUsd: 0 };
+}
+export function countPrice(acc, rec) {
+  if (rec.estimated_cost == null) acc.unknownTurns++;
+  else if (rec.cost_basis === 'measured') { acc.measuredTurns++; acc.measuredUsd += rec.estimated_cost; }
+  else { acc.estimatedTurns++; acc.estimatedUsd += rec.estimated_cost; }
+}
+export function priceSummary(a) {
+  const { estimatedTurns, measuredTurns, unknownTurns, estimatedUsd, measuredUsd } = a;
+  const basis = measuredTurns ? (estimatedTurns ? 'mixed' : 'measured') : (estimatedTurns ? 'est.' : 'unknown');
+  const pricingLabel = unknownTurns && basis !== 'unknown' ? 'partial ' + basis : basis;
+  return { estimatedTurns, measuredTurns, unknownTurns, estimatedUsd, measuredUsd, pricingLabel };
+}
+
 function newAcc(key) {
   return {
     key,
-    cost: 0, pricedTurns: 0, unpricedTurns: 0,
+    ...priceCounts(), cost: 0, pricedTurns: 0, unpricedTurns: 0,
     context: 0, work: 0, splitTurns: 0,
     turns: 0, subagentTurns: 0,
     sessions: new Set(), models: new Map(), providers: new Set(), sources: new Set(),
@@ -105,6 +120,7 @@ function newAcc(key) {
 }
 
 function addRec(acc, rec, split) {
+  countPrice(acc, rec);
   acc.turns += 1;
   if (rec.category === 'subagent') acc.subagentTurns += 1;
   if (rec.session_id) acc.sessions.add(rec.session_id);
@@ -151,6 +167,12 @@ function finish(acc) {
     cost: acc.pricedTurns > 0 ? acc.cost : null,
     pricedTurns: acc.pricedTurns,
     unpricedTurns: acc.unpricedTurns,
+    pricingLabel: priceSummary(acc).pricingLabel,
+    estimatedTurns: acc.estimatedTurns,
+    measuredTurns: acc.measuredTurns,
+    unknownTurns: acc.unknownTurns,
+    measuredUsd: acc.measuredUsd,
+    estimatedUsd: acc.estimatedUsd,
     coverage: acc.turns > 0 ? acc.pricedTurns / acc.turns : null,
     contextCost: acc.splitTurns > 0 ? acc.context : null,
     workCost: acc.splitTurns > 0 ? acc.work : null,
@@ -269,19 +291,22 @@ export function createReceiptBuilder(opt = {}) {
   const prsFor = (repo, branch) => prIndex.get(`${repo} ${branch}`) || prIndex.get(` ${branch}`) || null;
 
   const repos = new Map();
+  const prices = priceCounts();
   let seen = 0;
 
   function add(rec) {
     if (rec.measurement !== MEASUREMENT.PRIMARY) return;
+    countPrice(prices, rec);
     seen += 1;
     const repo = repoOf(rec) || 'unknown';
     let R = repos.get(repo);
     if (!R) {
-      R = { repo, branches: new Map(), unattributed: newAcc(UNATTRIBUTED) };
+      R = { repo, prices: priceCounts(), branches: new Map(), unattributed: newAcc(UNATTRIBUTED) };
       repos.set(repo, R);
     }
     const br = rec.git_branch;
     const split = splitCost(rec, book);
+    countPrice(R.prices, rec);
     if (!isAttributableBranch(br)) { addRec(R.unattributed, rec, split); return; }
 
     let B = R.branches.get(br);
@@ -303,10 +328,10 @@ export function createReceiptBuilder(opt = {}) {
     }
   }
 
-  return { add, finish: () => finishReceipts(repos, { prs, minTurns, automated, seen, tickets }) };
+  return { add, finish: () => finishReceipts(repos, { prs, minTurns, automated, seen, tickets, prices }) };
 }
 
-function finishReceipts(repos, { prs, minTurns, automated, seen, tickets }) {
+function finishReceipts(repos, { prs, minTurns, automated, seen, tickets, prices }) {
   const out = [];
   const seenBranches = new Set();
   let total = 0;
@@ -383,7 +408,8 @@ function finishReceipts(repos, { prs, minTurns, automated, seen, tickets }) {
 
     out.push({
       repo: R.repo,
-      cost: repoCost > 0 ? repoCost : null,
+      ...priceSummary(R.prices),
+      cost: R.prices.estimatedTurns || R.prices.measuredTurns ? repoCost : null,
       medianBranchCost: med,
       branches,
       unattributed: un,
@@ -394,8 +420,9 @@ function finishReceipts(repos, { prs, minTurns, automated, seen, tickets }) {
 
   return {
     repos: out,
+    pricing: priceSummary(prices),
     totals: {
-      cost: total > 0 ? total : null,
+      cost: prices.measuredTurns || prices.estimatedTurns ? total : null,
       attributedCost: attributed,
       unattributedCost: total - attributed,
       attributedShare: total > 0 ? attributed / total : null,
@@ -491,6 +518,7 @@ export function sessionStats(records, opt = {}) {
   const perRequest = new Set(opt.perRequestSources || PER_REQUEST_SOURCES);
 
   const sessions = new Map();
+  const price = priceCounts();
   let total = 0;
   let context = 0;
   let work = 0;
@@ -504,6 +532,7 @@ export function sessionStats(records, opt = {}) {
 
   for (const rec of records) {
     if (rec.measurement !== MEASUREMENT.PRIMARY) continue;
+    countPrice(price, rec);
     const cost = rec.estimated_cost;
     const priced = cost !== null && cost !== undefined;
     if (priced) total += cost;
@@ -556,7 +585,8 @@ export function sessionStats(records, opt = {}) {
 
   return {
     sessions: n,
-    totalCost: total > 0 ? total : null,
+    ...priceSummary(price),
+    totalCost: price.measuredTurns || price.estimatedTurns ? total : null,
     contextCost: splitTurns > 0 ? context : null,
     workCost: splitTurns > 0 ? work : null,
     contextShare: context + work > 0 ? context / (context + work) : null,
@@ -657,6 +687,7 @@ export function evaluateGuard(sessionRecords, policy = {}, book = null) {
     reasons,
     suggestion,
     cost,
+    ...priceSummary(f),
     coverage: f.coverage,
     turns: f.turns,
     subagentTurns: f.subagentTurns,
@@ -692,7 +723,7 @@ export function renderReceiptMarkdown(b, opt = {}) {
   const costLine = b.cost === null
     ? '— (no priced turns)'
     : `**${money(b.cost)}**${b.contextShare !== null ? ` · ${share(b.contextShare)} re-sent context, ${share(1 - b.contextShare)} fresh work` : ''}`;
-  L.push(`| Estimated spend | ${costLine} |`);
+  L.push(`| ${b.measuredTurns ? 'Recorded spend' : 'Estimated spend'} | ${costLine} ${b.pricingLabel || ''} |`);
   L.push(`| Sessions · turns | ${b.sessions} · ${b.turns}${b.subagentShare !== null && b.subagentTurns > 0 ? ` (${share(b.subagentShare)} subagent)` : ''} |`);
   if (b.models.length) {
     L.push(`| Models | ${b.models.slice(0, 3).map((m) => `${m.model} ${share(m.share)}`).join(', ')}${b.models.length > 3 ? ', …' : ''} |`);
@@ -714,8 +745,8 @@ export function renderReceiptMarkdown(b, opt = {}) {
   }
   if (b.longLived) notes.push(`\`${b.key}\` is a long-lived branch: this is a receipt for a period of work on it, not for one change.`);
   if (w && w.priorPrs.count > 0) notes.push(`${w.priorPrs.count} earlier merged PR(s) on this branch hold another ${money(w.priorPrs.cost)}.`);
-  if (b.unpricedTurns > 0) notes.push(`${b.unpricedTurns} turn(s) used a model with no configured price and are not in the total.`);
-  notes.push(`Estimated locally by TokenFlow${opt.pricingVersion ? ` (price table ${opt.pricingVersion})` : ''} from the session logs already on this machine. No prompt or code content was read.`);
+  if (b.unpricedTurns > 0) notes.push(`${b.unpricedTurns} turn(s) were excluded from the total.`);
+  notes.push(`${b.measuredTurns ? "Summarized" : "Estimated"} locally by TokenFlow${opt.pricingVersion ? ` (price table ${opt.pricingVersion})` : ''} from the session logs already on this machine. No prompt or code content was read.`);
   L.push(`<sub>${notes.join(' ')}</sub>`);
   return L.join('\n');
 }
@@ -729,19 +760,19 @@ export function renderReceiptsTable(result, opt = {}) {
   const top = opt.top ?? 20;
   const L = [];
   for (const R of result.repos) {
-    L.push(`${R.repo}  —  ${money(R.cost)} across ${R.branches.length} branch(es)${R.medianBranchCost !== null ? `, median branch ${money(R.medianBranchCost)}` : ''}`);
+    L.push(`${R.repo}  —  ${money(R.cost)} ${R.pricingLabel || ''} across ${R.branches.length} branch(es)${R.medianBranchCost !== null ? `, median branch ${money(R.medianBranchCost)}` : ''}`);
     if (R.prs.supplied) L.push(`  pull requests: ${R.prs.matched} of ${R.prs.supplied} matched to local sessions`);
     const hdr = `  ${'cost'.padStart(10)}  ${'ctx%'.padStart(4)}  ${'sess'.padStart(4)}  ${'turns'.padStart(6)}  ${'sub%'.padStart(4)}  ${'×med'.padStart(5)}  ${'PR'.padStart(5)}  ${'lines'.padStart(7)}  ${'after-merge'.padStart(11)}  branch`;
     L.push(hdr);
     for (const b of R.branches.slice(0, top)) {
       const after = b.prWindow && b.prWindow.afterMerge.turns > 0 ? money(b.prWindow.afterMerge.cost) : (b.pr ? '—' : '');
-      L.push(`  ${money(b.cost).padStart(10)}  ${share(b.contextShare).padStart(4)}  ${String(b.sessions).padStart(4)}  ${String(b.turns).padStart(6)}  ${share(b.subagentShare).padStart(4)}  ${times(b.vsMedian).padStart(5)}  ${(b.pr ? `#${b.pr.number}` : '—').padStart(5)}  ${(b.changedLines === null ? '—' : String(b.changedLines)).padStart(7)}  ${after.padStart(11)}  ${b.key}${b.longLived ? '  (long-lived)' : ''}`);
+      L.push(`  ${money(b.cost).padStart(10)}  ${share(b.contextShare).padStart(4)}  ${String(b.sessions).padStart(4)}  ${String(b.turns).padStart(6)}  ${share(b.subagentShare).padStart(4)}  ${times(b.vsMedian).padStart(5)}  ${(b.pr ? `#${b.pr.number}` : '—').padStart(5)}  ${(b.changedLines === null ? '—' : String(b.changedLines)).padStart(7)}  ${after.padStart(11)}  ${b.key}  ${b.pricingLabel || ''}${b.longLived ? '  (long-lived)' : ''}`);
     }
     if (R.branches.length > top) L.push(`  … ${R.branches.length - top} more`);
     const afterTotal = R.branches.reduce((a, b) => a + (b.prWindow ? (b.prWindow.afterMerge.cost ?? 0) : 0), 0);
     if (afterTotal > 0) L.push(`  spent after a merge on a branch that kept its name (not in any PR above): ${money(afterTotal)}`);
     const un = R.unattributed;
-    if (un.turns > 0) L.push(`  unattributed (detached HEAD / no branch): ${money(un.cost)} · ${un.sessions} session(s) · ${un.turns} turn(s)`);
+    if (un.turns > 0) L.push(`  unattributed (detached HEAD / no branch): ${money(un.cost)} ${un.pricingLabel || ''} · ${un.sessions} session(s) · ${un.turns} turn(s)`);
     if (R.prs.unmatched.length) {
       const auto = R.prs.unmatched.filter((u) => u.automated === true).length;
       const rest = R.prs.unmatched.length - auto;
@@ -750,7 +781,7 @@ export function renderReceiptsTable(result, opt = {}) {
     L.push('');
   }
   const t = result.totals;
-  if (t.cost !== null) L.push(`Total ${money(t.cost)} · attributed to a branch ${share(t.attributedShare)} · ${t.branches} branch(es)`);
+  if (t.cost !== null) L.push(`Total ${money(t.cost)} · attributed to a branch ${share(t.attributedShare)} · ${t.branches} branch(es) · ${result.pricing?.pricingLabel || ''}`);
   return L.join('\n');
 }
 
@@ -759,7 +790,7 @@ export function renderReceiptsTable(result, opt = {}) {
  */
 export function renderSessionStats(s) {
   const L = [];
-  L.push(`Sessions: ${s.sessions.toLocaleString('en-US')}   estimated spend ${money(s.totalCost)}`);
+  L.push(`Sessions: ${s.sessions.toLocaleString('en-US')}   spend ${money(s.totalCost)} ${s.pricingLabel || ''}`);
   if (s.contextShare !== null) {
     L.push(`  context (re-sent prompt) ${money(s.contextCost)} = ${share(s.contextShare)}   fresh input + output ${money(s.workCost)} = ${share(1 - s.contextShare)}`);
   }

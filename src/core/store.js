@@ -83,8 +83,11 @@ export function decodeRecord(o) {
 }
 
 export class Store {
-  constructor() {
-    this.p = ensureDirs();
+  constructor({ readOnly = false } = {}) {
+    this.p = readOnly ? paths() : ensureDirs();
+    this.pricingState = 'stored';
+    this.unverifiedSonnet = 0;
+    this.pricingRevision = '';
     this.state = readJson(this.p.state, {
       version: CUBE_VERSION,
       sources: {},
@@ -240,6 +243,7 @@ export class Store {
       if (rec.cost_basis === 'measured') row[M('costMeasured')] += rec.estimated_cost;
       else { row[M('cost')] += rec.estimated_cost; row[M('costReq')] += 1; }
     }
+    return row;
   }
 
   saveCube(meta = {}) {

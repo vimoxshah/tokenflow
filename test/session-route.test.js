@@ -126,7 +126,7 @@ before(async () => {
       '2026-08': [
         // Deliberately out of timestamp order on disk.
         row({ s: 'sess-a', d: '2026-08-01', ts: '2026-08-01T02:00:00.000Z', rq: 'req-late', id: 'rec-late', k: 'subagent' }),
-        row({ s: 'sess-a', d: '2026-08-01', ts: '2026-08-01T00:30:00.000Z', rq: 'req-early', id: 'rec-early' }),
+        row({ s: 'sess-a', d: '2026-08-01', ts: '2026-08-01T00:30:00.000Z', rq: 'req-early', id: 'rec-early', co: 1.25, cb: 'measured' }),
         // Same session, but an overlay view of traffic already counted.
         row({ s: 'sess-a', d: '2026-08-01', ts: '2026-08-01T01:00:00.000Z', ms: 'overlay', rq: 'req-overlay', id: 'rec-overlay' }),
         // Another session entirely.
@@ -222,9 +222,12 @@ test('the projection is an allow-list: no metadata, no prompt content', async ()
   const body = JSON.parse(raw);
   assert.deepEqual(Object.keys(body.records[0]).sort(), [
     'agent', 'cache_read_tokens', 'cache_refresh_tokens', 'cache_write_tokens',
-    'category', 'input_tokens', 'model', 'output_tokens', 'parent', 'provider',
-    'reasoning_tokens', 'request_id', 'service_tier', 'source', 'ts',
+    'category', 'input_tokens', 'measured', 'model', 'output_tokens', 'parent', 'provider',
+    'reasoning_tokens', 'reportedUsd', 'request_id', 'service_tier', 'source', 'ts',
   ]);
+  assert.equal(body.records[0].reportedUsd, null);
+  assert.equal(body.records[1].reportedUsd, 1.25);
+  assert.equal(body.records[1].measured, true);
   // A field the source did not report stays not-available, never zero.
   assert.equal(body.records[0].cache_refresh_tokens, null);
   assert.equal(body.records[0].reasoning_tokens, null);
