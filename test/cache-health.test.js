@@ -8,6 +8,7 @@
  *    route.
  */
 import test from 'node:test';
+import { cases, daily, sequence } from './cache-observations.fixture.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -236,6 +237,7 @@ test('GET /api/cache-health: finds a churn event across a session\'s turns, and 
     assert.equal(body.events.length, 1);
     const e = body.events[0];
     assert.equal(e.sessionId, 's1');
+    assert.equal(e.readChange, 'unknown');
     assert.equal(e.project, 'proj');
     assert.equal(e.branch, 'main');
     assert.equal(e.writeTokens, 15000);
@@ -283,4 +285,42 @@ test('route registry: /api/cache-health is registered as GET', async () => {
   const route = ROUTES.find((r) => r.path === '/api/cache-health');
   assert.ok(route, 'the cache-health route must be registered');
   assert.equal(route.method, 'GET');
+});
+
+test('cache observations preserve write selection and qualify read changes', () => {
+  for (const row of cases) {
+    const [name, prior, read, write, expected, extra] = row;
+    const events = detectChurn(sequence([name, prior, read, write, expected, extra]), book);
+    assert.equal(events.length, row[4] === 'none' ? 0 : 1, String(row[0]));
+    if (events.length) assert.equal(events[0].readChange, row[4], String(row[0]));
+  }
+});
+
+test('cache hit rate still excludes writes without rounding', () => {
+  for (const [cr, input, cw, expected] of daily) {
+    const day = { cr, in: input, cw };
+    assert.equal(hitRateSeries([day])[0].hitRate, expected);
+  }
+});
+
+test('GET /api/cache-health: distinguishes growth from a read drop on equal writes', async () => {
+  const store = new Store();
+  for (const [i, read] of [20000, 24000, 2000].entries()) {
+    writeRecord(store, {
+      id: 'control-' + i, session_id: 'control', timestamp: `2026-09-01T12:0${i}:00Z`,
+      cache_read_tokens: read, cache_write_tokens: i ? 15000 : 0, input_tokens: 100,
+    });
+  }
+  store.closeWriters();
+  const { startServer } = await import('../src/server/server.js');
+  const server = await startServer({ port: 0, host: '127.0.0.1', open: false, token: false });
+  try {
+    const res = await fetch(`${server.url}/api/cache-health?from=2026-09-01&to=2026-09-01`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.summary.totalEvents, 2);
+    assert.deepEqual(body.events.map(e => [e.turnIndex, e.readChange]).sort(), [[1, 'no-drop'], [2, 'drop']]);
+  } finally {
+    await server.close();
+  }
 });

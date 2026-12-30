@@ -85,7 +85,7 @@ function kpiRow(ctx) {
   const writeShare = t.cw > 0 ? t.cf / t.cw : null;
 
   const box = el('div', { class: 'cards' });
-  box.appendChild(ctx.kpi('Cache hit rate', pct(hitRate, 1), 'cache_read / (cache_read + input), current filters'));
+  box.appendChild(ctx.kpi('Cache hit rate', pct(hitRate, 1), 'Reads / (reads + fresh input). Excludes writes.'));
   box.appendChild(ctx.kpi('Long-TTL write share', pct(writeShare, 1), 'cache_refresh / cache_write, current filters'));
 
   const snapshotSub = ctx.snapshot ? 'live dashboard only' : null;
@@ -213,6 +213,12 @@ function churnCard(ctx) {
     { key: 'turnIndex', label: 'Turn', value: (r) => int(r.turnIndex) },
     { key: 'writeTokens', label: 'Write tokens', value: (r) => int(r.writeTokens) },
     { key: 'previousReadTokens', label: 'Previous read', value: (r) => int(r.previousReadTokens) },
+    { key: 'readChange', label: 'Cache reads', text: true, value: (r) => {
+      if (r.readChange === 'drop') return 'Decreased';
+      if (r.readChange === 'no-drop') return 'Same or higher';
+      if (r.readChange === 'no-prior-read') return 'Previous read was zero';
+      return 'Unknown';
+    } },
     { key: 'premiumUsd', label: 'Premium (estimated)', value: (r) => (r.premiumUsd === null ? null : usd(r.premiumUsd)) },
     { key: 'timestamp', label: 'When', value: (r) => (r.timestamp ? r.timestamp.replace('T', ' ').slice(0, 19) : null) },
   ];
@@ -233,7 +239,7 @@ function churnCard(ctx) {
   }
 
   const body = el('div');
-  body.appendChild(el('p', { class: 'hint', text: 'A churn event is a turn whose cache write is at least 10,000 tokens. It is also at least half of the previous turn\'s cache read in the same session. That pattern means the cache was invalidated and rewritten, for example when a system prompt changes.' }));
+  body.appendChild(el('p', { class: 'hint', text: 'A churn event is a turn whose cache write is at least 10,000 tokens. It is also at least half of the previous turn\'s cache read in the same session. The comparison shows whether cache reads fell. The cause is unknown. The estimated premium compares write and read rates and does not measure savings.' }));
   if (note) body.appendChild(el('p', { class: 'hint cache-status', text: note }));
   body.appendChild(ctx.charts.table(columns, rows, { emptyText }));
   return ctx.card('Churn events', 'Top 20 by estimated cost premium.', body);
