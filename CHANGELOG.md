@@ -3,10 +3,16 @@
 All notable changes to TokenFlow are recorded here. Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.4.7
 
 ### Added
 
+- Run `tokenflow pricing reconcile` for a read-only preview of eligible
+  historical Claude 5.6 estimates. Use `--apply` to opt in or `--rollback`
+  to return to saved amounts without rewriting token history. Preview and
+  apply each default to a five-minute timeout.
+- macOS CI captures synthetic menu bar and dashboard screenshots and checks
+  the dashboard's partial estimate and coverage labels.
 - The GitHub Action exposes a `price-coverage` output (the receipt's priced-turn
   share, or empty when coverage is unknown or no usable receipt was found).
   `min-price-coverage` and `receipt.minPriceCoverage` can fail the Action job
@@ -17,6 +23,13 @@ All notable changes to TokenFlow are recorded here. Versions follow
 
 ### Fixed
 
+- Updated list prices for Claude Opus 5.6 and Sonnet 5.6 on the Claude API
+  and global Bedrock. Astra turn totals remain unpriced when they cannot
+  establish the rate for each call.
+- Today's cost display flags partial estimates and distinguishes estimated,
+  measured and unknown requests. Estimates do not represent a billed total.
+- The menu bar popover shows a compact lifetime token count. The tooltip
+  and accessibility value retain the exact count.
 - A month whose spend is measured rather than estimated no longer reports
   "no priced usage yet this month".
 - `tokenflow_budget` now includes `costMeasured` beside estimated `spentUsd`.
