@@ -67,6 +67,43 @@ jobs:
           echo "Package $expected, app $bundled, bundled CLI $cli"
           test "$bundled" = "$expected"
           test "$cli" = "$expected"
+      - name: Render synthetic menu bar pricing previews
+        id: pricing_preview
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 3
+        shell: bash
+        run: bash scripts/preview-pricing.sh
+      - name: Retain synthetic pricing previews for review
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-pricing-previews
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-light.png
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-dark.png
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-compact-light.png
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-compact-dark.png
+      - name: Check synthetic dashboard pricing in preinstalled Chrome
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 2
+        env:
+          HOME: ${{ steps.pricing_preview.outputs.work }}/home
+          CLAUDE_CONFIG_DIR: ${{ steps.pricing_preview.outputs.work }}/home/.claude
+          TOKENFLOW_HOME: ${{ steps.pricing_preview.outputs.work }}/store
+          TZ: ${{ steps.pricing_preview.outputs.tz }}
+        run: node scripts/preview-cost.js
+      - name: Retain synthetic dashboard preview for review
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-cost-dashboard
+          retention-days: 1
+          if-no-files-found: error
+          path: ${{ steps.pricing_preview.outputs.work }}/png/cost.png
 
   typecheck:
     runs-on: ubuntu-latest
