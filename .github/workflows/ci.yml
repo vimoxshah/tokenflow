@@ -52,6 +52,21 @@ jobs:
           # the e2e run is seeded by `tokenflow demo`, so the
           # "at least one real source" check has nothing real to find.
           TOKENFLOW_DEMO: '1'
+      - name: Build portable menu bar app and verify versions
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        shell: bash
+        env:
+          TOKENFLOW_PORTABLE: '1'
+        run: |
+          expected="$(node -p "require('./package.json').version")"
+          bash scripts/build-menubar-app.sh "$RUNNER_TEMP/menubar"
+          app="$RUNNER_TEMP/menubar/TokenFlow.app/Contents"
+          test -x "$app/MacOS/TokenFlow"
+          bundled="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
+          cli="$(node "$app/Resources/cli/package/bin/tokenflow.js" --version)"
+          echo "Package $expected, app $bundled, bundled CLI $cli"
+          test "$bundled" = "$expected"
+          test "$cli" = "$expected"
 
   typecheck:
     runs-on: ubuntu-latest
