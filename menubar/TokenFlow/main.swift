@@ -1644,8 +1644,11 @@ private struct LifetimeCard: View {
                 Text(demo ? "Demo lifetime tokens" : "Lifetime tokens").font(TF.labelFont)
                 Spacer()
                 if let count = StatusPresentation.usageValue(slice?.tokens?.total) {
-                    Text(count.formatted(.number.precision(.fractionLength(0))))
+                    let exact = count.formatted(.number.precision(.fractionLength(0)))
+                    Text(compactTokens(count))
                         .font(TF.figure()).textSelection(.enabled)
+                        .help(exact)
+                        .accessibilityValue(Text(exact))
                 } else {
                     Text("—").foregroundStyle(.secondary)
                 }
