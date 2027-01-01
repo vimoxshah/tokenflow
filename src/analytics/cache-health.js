@@ -1,6 +1,6 @@
 /**
  * Cache health analytics: how well the prompt cache is working, and where it
- * gets invalidated and rewritten at a premium.
+ * shows large writes relative to the preceding read.
  *
  * Two kinds of input, kept apart on purpose:
  *
@@ -54,9 +54,8 @@ export function writeSplitSeries(rows) {
 /**
  * Find churn events in one session's turns: a turn whose cache write is at
  * least `CHURN_MIN_WRITE_TOKENS` and at least `CHURN_MIN_READ_SHARE` of the
- * PREVIOUS turn's cache read, in the same session. That pattern means the
- * cache was invalidated and rewritten, as happens when a system prompt
- * changes mid-session.
+ * PREVIOUS turn's cache read, in the same session. This is a write heuristic. readChange describes the observed
+ * read counts only. The cause is unknown.
  *
  * Records are sorted by timestamp internally, so callers do not have to
  * guarantee order. A turn with a null write or a previous turn with a null
@@ -74,6 +73,10 @@ export function detectChurn(sessionRecords, book) {
     if (a.timestamp === b.timestamp) return 0;
     return a.timestamp < b.timestamp ? -1 : 1;
   });
+  // Preserve the existing event order and selection. Mixed offsets can put
+  // lexical order out of sequence. Abstain if chronology is unreliable.
+  const times = turns.map((turn) => Date.parse(turn.timestamp));
+  const ordered = times.every((t, i) => Number.isFinite(t) && (!i || t >= times[i - 1]));
   const events = [];
   for (let i = 1; i < turns.length; i++) {
     const cur = turns[i];
@@ -91,7 +94,19 @@ export function detectChurn(sessionRecords, book) {
       ? (write / 1e6) * (rates.cacheWrite - rates.cacheRead)
       : null;
 
+    const read = cur.cache_read_tokens;
+    // A tie on either side also makes the adjacent pair ambiguous.
+    const comparable = ordered && times[i - 2] !== times[i - 1]
+      && times[i - 1] !== times[i] && times[i] !== times[i + 1]
+      && cur.session_id && cur.session_id === prev.session_id
+      && cur.model && cur.model === prev.model
+      && cur.provider && cur.provider === prev.provider
+      && Number.isSafeInteger(prevRead) && prevRead >= 0
+      && Number.isSafeInteger(read) && read >= 0;
+    const readChange = !comparable ? 'unknown' : prevRead === 0 ? 'no-prior-read'
+      : read < prevRead ? 'drop' : 'no-drop';
     events.push({
+      readChange,
       sessionId: cur.session_id ?? null,
       project: cur.project ?? null,
       branch: cur.git_branch ?? null,
