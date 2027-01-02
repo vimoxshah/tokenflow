@@ -1,318 +1,269 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="dark">
-<title>TokenFlow. The cost of every pull request.</title>
-<meta name="description" content="TokenFlow prices the coding-agent logs already on your machine. A receipt for every branch, a brake for the session that blows the budget. Local-first, MIT, zero dependencies.">
-<meta property="og:title" content="TokenFlow. The cost of every pull request.">
-<meta property="og:description" content="Receipts for every branch and a guard that acts mid-session, computed from the agent logs on your own machine. Nothing leaves it.">
-<meta property="og:type" content="website">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234a5ae0'/%3E%3Cpath d='M7 22V13M13 22V8M19 22V16M25 22V11' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css">
-</head>
-<body>
-
-<nav class="nav" aria-label="Primary">
-  <div class="wrap">
-    <a class="brand" href="#">
-      <span class="mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 32 32"><path d="M7 22V13M13 22V8M19 22V16M25 22V11" stroke="#fff" stroke-width="3.2" stroke-linecap="round" fill="none"/></svg></span>
-      TokenFlow
-    </a>
-    <div class="navlinks">
-      <a href="#receipts">Receipts</a>
-      <a href="#guard">Guard</a>
-      <a href="#how">How it works</a>
-      <a href="#privacy">Privacy</a>
-      <a href="#install" class="keep">Install</a>
-      <a href="https://github.com/vimoxshah/tokenflow" class="keep" target="_blank" rel="noopener noreferrer">GitHub</a>
-    </div>
-  </div>
-</nav>
-
-<header class="hero">
-  <div class="wrap hero-grid">
-    <div>
-      <span class="eyebrow">Local-first. MIT. Zero dependencies.</span>
-      <h1 class="display">The cost of every pull request.</h1>
-      <p class="lede">TokenFlow prices the coding-agent logs already on your machine. A receipt for every branch, a brake for the session that blows the budget.</p>
-      <div class="cta">
-        <a class="btn primary" href="demo/#tab=receipts">Open the live demo</a>
-        <a class="btn" href="#install">Install in one line</a>
-      </div>
-    </div>
-
-    <figure class="receipt" data-reveal aria-label="A real AI cost receipt">
-      <div class="receipt-kicker">AI cost receipt</div>
-      <div class="receipt-title">
-        <code>PR #476</code>
-        <span class="small muted">+6,269 / -99 lines</span>
-      </div>
-      <div class="receipt-amount">$1,291<small>estimated spend, up to the merge</small></div>
-      <div class="split" role="img" aria-label="92 percent re-sent context, 8 percent fresh work"><i class="ctx" style="width:92%"></i><i class="work"></i></div>
-      <div class="split-legend"><span><i class="sw ctx"></i>92% re-sent context</span><span><i class="sw work"></i>8% fresh work</span></div>
-      <dl class="kv">
-        <dt>Sessions</dt><dd>4</dd>
-        <dt>Turns</dt><dd>5,488</dd>
-        <dt>Subagent turns</dt><dd>62%</dd>
-        <dt>Models</dt><dd>Opus 5, Fable 5</dd>
-        <dt>Cost per 100 lines</dt><dd>$20.28</dd>
-        <dt>vs median branch</dt><dd>87×</dd>
-        <dt>Largest prompt</dt><dd>1.11M tokens</dd>
-      </dl>
-      <figcaption class="receipt-foot"><b>A real receipt</b> from the author's own logs, priced with the shipped table. Branch and repository names withheld. No prompt or code content was read.</figcaption>
-    </figure>
-  </div>
-</header>
-
-<section aria-labelledby="findings-h">
-  <div class="wrap">
-    <h2 id="findings-h" class="sr">Three findings from nine weeks of agent logs</h2>
-    <div class="findings" data-reveal-group>
-      <div class="finding" data-reveal>
-        <div class="big">86<small>%</small></div>
-        <p>of $26.7K went to re-sending context. Cache reads and writes are the cheap path per token, so this is the price of long sessions, not waste.</p>
-        <span class="caveat">Nine weeks, one developer, priced with the shipped table.</span>
-      </div>
-      <div class="finding" data-reveal>
-        <div class="big">93<small>%</small></div>
-        <p>of spend sat in the top 1% of sessions. Across 22,698 sessions the median cost two cents.</p>
-        <span class="caveat">Spend follows a power law. Averages hide it.</span>
-      </div>
-      <div class="finding" data-reveal>
-        <div class="big">15<small>×</small></div>
-        <p>The median turn costs $0.01 for the first fifty turns and $0.15 after that.</p>
-        <span class="caveat">Per-request sources only.</span>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section aria-labelledby="curve-h">
-  <div class="wrap">
-    <div class="section-head" data-reveal>
-      <h2 id="curve-h">A turn gets fifteen times dearer after turn fifty.</h2>
-      <p class="lede">Every turn re-sends the conversation so far. Past a point, most of what you pay for is the conversation, not the answer. That step is where a brake belongs.</p>
-    </div>
-    <div class="chart-card" data-reveal>
-      <div class="chart-head">
-        <h3>Median cost of a turn, by how deep into the session it runs</h3>
-        <p class="small muted">146,373 priced turns from Claude Code, Codex and OpenCode. Hermes reports whole sessions and is excluded.</p>
-      </div>
-      <svg id="marginal-chart" viewBox="0 0 720 250" role="img" aria-labelledby="mc-title mc-desc">
-        <title id="mc-title">Median cost per turn by turn index</title>
-        <desc id="mc-desc">Turns one to fifty: one cent. Fifty-one to two hundred: fifteen cents. Two hundred one to one thousand: fourteen cents. Over one thousand: twelve cents.</desc>
-        <line class="axis" x1="40" y1="200" x2="700" y2="200" stroke-width="1"/>
-        <g class="mc-bar-g">
-          <rect class="mc-bar" x="70" y="189.3" width="120" height="10.7" rx="4"/>
-          <rect class="mc-bar hot" x="235" y="40" width="120" height="160" rx="4"/>
-          <rect class="mc-bar" x="400" y="50.7" width="120" height="149.3" rx="4"/>
-          <rect class="mc-bar" x="565" y="72" width="120" height="128" rx="4"/>
-        </g>
-        <text class="val" x="130" y="178" text-anchor="middle">$0.01</text>
-        <text class="val hot" x="295" y="30" text-anchor="middle">$0.15</text>
-        <text class="val" x="460" y="40" text-anchor="middle">$0.14</text>
-        <text class="val" x="625" y="62" text-anchor="middle">$0.12</text>
-        <text x="130" y="222" text-anchor="middle">turns 1 to 50</text>
-        <text x="295" y="222" text-anchor="middle">51 to 200</text>
-        <text x="460" y="222" text-anchor="middle">201 to 1,000</text>
-        <text x="625" y="222" text-anchor="middle">over 1,000</text>
-        <text x="130" y="240" text-anchor="middle">n = 55,939</text>
-        <text x="295" y="240" text-anchor="middle">n = 15,717</text>
-        <text x="460" y="240" text-anchor="middle">n = 31,152</text>
-        <text x="625" y="240" text-anchor="middle">n = 43,565</text>
-      </svg>
-      <p class="chart-note">Turns carrying more than 200K prompt tokens were 34% of turns and 75% of their spend. Reproduce with <code>tokenflow receipt --sessions</code>.</p>
-    </div>
-  </div>
-</section>
-
-<section id="receipts" aria-labelledby="receipts-h">
-  <div class="wrap">
-    <div class="section-head" data-reveal>
-      <span class="eyebrow">Receipts</span>
-      <h2 id="receipts-h">What did this branch cost?</h2>
-      <p class="lede">Every turn is attributed to the branch checked out when it ran. Branches join to merged pull requests by name. The result is a number your team can argue with.</p>
-    </div>
-    <div class="rules-grid">
-      <div class="rules" data-reveal>
-        <div class="rule"><span class="n">1</span><p><b>A PR owns the turns up to its merge</b>, including the work done before it was opened. That work is how the PR came to exist.</p></div>
-        <div class="rule"><span class="n">2</span><p><b>Turns after the merge sit beside the receipt, never inside it.</b> They are follow-up on a checkout that kept the old branch name.</p></div>
-        <div class="rule"><span class="n">3</span><p><b>Long-lived branches are flagged.</b> A receipt for <code>main</code> is a receipt for a period, not for one change.</p></div>
-      </div>
-      <div class="confession" data-reveal>
-        <b>Rule two came from a mistake.</b> The first draft of this page said a 102-line fix cost $2,499. It cost $16. The other $2,483 ran on the same branch over the six days after it merged, and no console showed the difference. The receipt does now.
-      </div>
-    </div>
-    <div data-reveal>
-        <div class="tablewrap">
-          <table>
-            <thead><tr><th>PR</th><th>Lines</th><th>To merge</th><th>Per 100 lines</th><th>Sessions</th><th>Turns</th><th>Subagent</th><th>After merge</th></tr></thead>
-            <tbody>
-              <tr><td>#476</td><td>+6,269 / -99</td><td class="lead">$1,291</td><td>$20.28</td><td>4</td><td>5,488</td><td>62%</td><td>$7</td></tr>
-              <tr><td>#430</td><td>+11,649 / -256</td><td class="lead">$596</td><td>$5.01</td><td>1</td><td>4,356</td><td>87%</td><td>$12</td></tr>
-              <tr><td>#300</td><td>+5,910 / -343</td><td class="lead">$366</td><td>$5.85</td><td>1</td><td>1,663</td><td>84%</td><td>$2</td></tr>
-              <tr><td>#389</td><td>+11,298 / -813</td><td class="lead">$203</td><td>$1.68</td><td>1</td><td>638</td><td>6%</td><td>$17</td></tr>
-              <tr><td>#478</td><td>+101 / -1</td><td class="lead">$16</td><td>$16.07</td><td>2</td><td>32</td><td>0%</td><td class="hot">$2,483</td></tr>
-              <tr><td>#339</td><td>943</td><td class="lead">$0.41</td><td>$0.04</td><td>1</td><td>3</td><td>0%</td><td>none</td></tr>
-            </tbody>
-          </table>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>TokenFlow. The cost of every pull request.</title>
+    <meta
+      name="description"
+      content="TokenFlow prices the coding-agent logs already on your machine. A receipt for every branch, a brake for the session that blows the budget. Local-first, MIT, zero dependencies."
+    />
+    <meta property="og:title" content="TokenFlow. The cost of every pull request." />
+    <meta
+      property="og:description"
+      content="Track branch costs and flag long sessions from local coding agent logs. Team sync and GitHub lookups are optional network actions."
+    />
+    <meta property="og:type" content="website" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234a5ae0'/%3E%3Cpath d='M7 22V13M13 22V8M19 22V16M25 22V11' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body id="top">
+    <a class="skip" href="#receipts">Skip to ledger</a>
+    <header class="wrap">
+      <a class="brand" href="#"
+        ><svg aria-hidden="true" viewBox="0 0 38 38">
+          <path fill="currentColor" d="M0 4h38l-6 9H21L9 34H0l12-21H0zm24 13h10l-5 8H19z" /></svg
+        >TokenFlow</a
+      >
+      <nav>
+        <a href="#receipts">Receipts</a><a href="#guard">Guard</a><a href="#how">How it works</a><a href="#privacy">Privacy</a
+        ><a href="https://github.com/vimoxshah/tokenflow/blob/main/docs/cli.md">Docs ↗︎</a>
+      </nav>
+      <a class="btn" href="#install">Install <span>↓</span></a>
+    </header>
+    <main>
+      <section id="receipts" class="wrap hero">
+        <div class="intro">
+          <div class="tag"><i></i> Local AI usage analytics</div>
+          <h1 id="receipts-h">What did that<br /><em>branch cost?</em></h1>
+          <p>
+            TokenFlow turns local coding agent logs into itemized receipts. Follow the tokens from Claude
+            Code, Codex and more to the branch you shipped.
+          </p>
+          <noscript
+            >Enable JavaScript to explore the synthetic receipts, or use the installation guide
+            below.</noscript
+          >
+          <div class="choice">
+            <div class="tag">Choose a branch <b>synthetic data</b></div>
+            <template id="branch-icon"
+              ><svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+              >
+                <circle cx="5" cy="16" r="2.4" />
+                <circle cx="15" cy="4" r="2.4" />
+                <path d="M5 1v13m0 0c0-5 10-1 10-8" /></svg
+            ></template>
+            <div id="branches" role="group" aria-label="Synthetic branch"></div>
+          </div>
         </div>
-        <p class="table-note">Six of 86 merged pull requests from one repository. Median PR $16.20. Across all of them, 46% of what those branches cost was spent after the merge and belongs to no PR. The $0.41 row is more likely under-attributed than cheap: Codex sessions carry no branch yet.</p>
-    </div>
-    <figure class="shot" data-reveal>
-      <img src="docs/media/receipts-aurora-dark.png" alt="The Receipts view of the TokenFlow dashboard: spend per repository and branch with context share, sessions, turns, subagent share and rank against the repository median" loading="lazy" width="2880" height="2600">
-      <figcaption>The Receipts view on synthetic demo data. Click a branch for its receipt and copy it as a pull-request comment.</figcaption>
-    </figure>
-  </div>
-</section>
-
-<section id="guard" aria-labelledby="guard-h">
-  <div class="wrap">
-    <div class="section-head" data-reveal>
-      <span class="eyebrow">Guard</span>
-      <h2 id="guard-h">A brake that works while the session is still running.</h2>
-      <p class="lede">A Claude Code hook reads the live transcript, prices it with the same table, and warns or blocks against caps you declared. Nothing is invented: with no caps set it only informs.</p>
-    </div>
-    <div class="guard-grid">
-      <div data-reveal>
-<pre><code><span class="c"># declare what you want guarded</span>
-tokenflow guard --set warnCostUsd=25,maxCostUsd=200
-tokenflow guard --set warnContextTokens=200000
-
-<span class="c"># then, mid-session, the hook says:</span>
-<span class="k">TokenFlow guard:</span> session spend $61.48 passed the
-warning level of $25.00; the prompt now carries
-492K tokens (warning level 200K).
-<span class="s">Most of each turn now pays to re-send earlier
-context. Compact, or start a fresh session with a
-short brief, and the per-turn cost drops.</span></code></pre>
-        <p class="table-note">Runs once per prompt and before each subagent is spawned, the two moments a session's cost curve bends. A cap that is reached blocks the next tool call with the reason on screen.</p>
-      </div>
-      <div data-reveal>
-        <div class="caps">
-          <div class="cap-row"><span class="lbl">$50</span><span class="who">82 sessions over the cap</span><span class="amt">$18.8K<small>70% of spend above it</small></span></div>
-          <div class="cap-row"><span class="lbl">$100</span><span class="who">52 sessions</span><span class="amt">$15.6K<small>58%</small></span></div>
-          <div class="cap-row"><span class="lbl">$200</span><span class="who">32 sessions</span><span class="amt">$11.4K<small>43%</small></span></div>
-          <div class="cap-row"><span class="lbl">$500</span><span class="who">12 sessions</span><span class="amt">$5.7K<small>21%</small></span></div>
+        <div class="exhibit">
+          <svg class="wires" aria-hidden="true" viewBox="0 0 620 590" preserveAspectRatio="none"></svg>
+          <div class="printer">
+            <div class="machine" aria-hidden="true">
+              <div class="lid"><strong>TF—01</strong><span>● READY</span><u></u></div>
+            </div>
+            <article aria-label="Synthetic receipt" class="ticket">
+              <div id="paper">
+                <h2>Branch receipt</h2>
+                api / <span id="repo-branch"></span>
+                <div class="rule"></div>
+                <div id="lines"></div>
+                <div class="rule"></div>
+                <div class="row bill">Est. cost <strong></strong></div>
+                <div class="row"><span id="token-count"></span><span>Sonnet 4.6</span></div>
+              </div>
+              <div class="barcode" aria-hidden="true"></div>
+              <div class="serial">TOKENFLOW &nbsp; / &nbsp; SYNTHETIC RECEIPT</div>
+            </article>
+          </div>
         </div>
-        <p class="table-note">Dollars above each per-session cap in the author's nine weeks. An upper bound on what a guard could have held back, not a saving: some of that work would have happened anyway in a fresh session.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section id="how" aria-labelledby="how-h">
-  <div class="wrap">
-    <div class="section-head" data-reveal>
-      <h2 id="how-h">Three commands. No account, no key, no upload.</h2>
-    </div>
-    <div class="steps" data-reveal-group>
-      <div class="step" data-reveal>
-        <h3>Detect</h3>
-        <p>Each adapter looks in the conventional place for its own logs: Claude Code, Codex, OpenCode, Hermes, Cline, Cursor, gateways, git. Nothing scans your disk.</p>
-        <div class="cmd"><code>tokenflow setup</code><button class="copy" data-copy="npx @vimoxshah/tokenflow@latest setup" type="button">Copy</button></div>
-      </div>
-      <div class="step" data-reveal>
-        <h3>Ingest</h3>
-        <p>Every file resumes at its byte offset. Streaming re-reports collapse to their maximum, cache buckets stay exclusive, and a missing field stays missing instead of becoming zero.</p>
-        <div class="cmd"><code>tokenflow refresh</code><button class="copy" data-copy="tokenflow refresh" type="button">Copy</button></div>
-      </div>
-      <div class="step" data-reveal>
-        <h3>Read</h3>
-        <p>A dashboard at loopback, a native menu bar app, receipts per branch, a guard for the session you are in, and one self-contained HTML file that opens anywhere, offline.</p>
-        <div class="cmd"><code>tokenflow up</code><button class="copy" data-copy="tokenflow up" type="button">Copy</button></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section id="privacy" aria-labelledby="privacy-h">
-  <div class="wrap">
-    <div class="section-head" data-reveal>
-      <h2 id="privacy-h">Privacy by construction, not by policy.</h2>
-      <p class="lede">The receipts need your transcripts and your repository on the same disk. That is exactly why nothing leaves it.</p>
-    </div>
-    <ul class="facts" data-reveal-group>
-      <li data-reveal><b>No telemetry, no account, no upload by default.</b> The dashboard binds to 127.0.0.1 only. Every network path there is goes to an address you chose: a folder you sync, a team server you run, your own git remote.</li>
-      <li data-reveal><b>Adapters read counts and discard content.</b> The schema has nowhere to put a prompt, a diff or a file.</li>
-      <li data-reveal><b>Zero runtime dependencies.</b> A tool that reads your session logs is the wrong place for four hundred transitive packages.</li>
-      <li data-reveal><b>Multi-machine sync is a folder you already own.</b> iCloud, Dropbox, Syncthing, a git repo. Daily totals only, off by default.</li>
-      <li data-reveal><b>Team names are opt-in per person.</b> A developer appears by name only if they set it themselves.</li>
-      <li data-reveal><b>The GitHub App is yours, not ours.</b> Your App, your server, our code. A receipt is read from your repository, posted back to it, and dropped. There is no hosted TokenFlow service to hold anything.</li>
-      <li data-reveal><b>Even this page loads no third-party fonts.</b> The faces are served from the same place as the page.</li>
-    </ul>
-  </div>
-</section>
-
-<section id="install" aria-labelledby="install-h">
-  <div class="wrap">
-    <div class="section-head" data-reveal>
-      <h2 id="install-h">Install in one line.</h2>
-      <p class="lede">macOS gets the menu bar app. Everything else gets the CLI and the dashboard. Both are the same engine.</p>
-    </div>
-    <div class="install" data-reveal>
-      <div class="install-row"><span class="lbl">macOS, Homebrew</span><div class="cmd"><code>brew tap vimoxshah/tap https://github.com/vimoxshah/tokenflow</code><button class="copy" data-copy="brew tap vimoxshah/tap https://github.com/vimoxshah/tokenflow" type="button">Copy</button></div></div>
-      <div class="install-row"><span class="lbl"></span><div class="cmd"><code>brew install --cask tokenflow</code><button class="copy" data-copy="brew install --cask tokenflow" type="button">Copy</button></div></div>
-      <div class="install-row"><span class="lbl">Any platform, npm</span><div class="cmd"><code>npx @vimoxshah/tokenflow@latest setup</code><button class="copy" data-copy="npx @vimoxshah/tokenflow@latest setup" type="button">Copy</button></div></div>
-      <div class="install-row"><span class="lbl">macOS, direct</span><div class="cmd"><code>TokenFlow.dmg from the <a href="https://github.com/vimoxshah/tokenflow/releases/latest" target="_blank" rel="noopener noreferrer">latest release</a></code></div></div>
-    </div>
-    <p class="table-note" style="margin-top:20px">Needs Node 22.5 or later. The app is unsigned, so macOS asks once: right-click, Open, Open.</p>
-
-    <h2 style="margin-top:72px" data-reveal>Everything else it already does.</h2>
-    <dl class="more" data-reveal-group style="margin-top:24px">
-      <div data-reveal><dt>Twenty-one dashboard views</dt><dd>Overview with the three insights that matter, receipts, tickets, session anatomy, live, providers, models, interfaces, time patterns, peaks, efficiency, cache health, cost with coverage, what-if, productivity, rhythm, compare, compare branches, explorer, annotations, data health. In a left sidebar grouped by topic, because twenty-one no longer fit a tab strip.</dd></div>
-      <div data-reveal><dt>A budget check on every pull request</dt><dd>The receipt a push already attached as a git note becomes one PR comment and a status check. Run it as a GitHub Action, or host your own GitHub App on your own <code>tokenflow team serve</code>. A priced sum under the cap is a pass only when every turn was priced. Partial coverage is reported as not fully evaluated: the Action still exits 0 unless the priced sum is already over the cap, and the App check is neutral. We host nothing and store nothing.</dd></div>
-      <div data-reveal><dt>Cost per ticket</dt><dd>Every branch that named the same Jira, Linear or GitHub key, added up across repositories. A branch that names no key stays unattributed rather than guessed into a ticket.</dd></div>
-      <div data-reveal><dt>A FOCUS-shaped export</dt><dd><code>export --focus</code> writes the FinOps FOCUS column names, so these estimates can sit beside a real cloud bill in a tool that already reads FOCUS. Still an estimate at list price, and every row says so.</dd></div>
-      <div data-reveal><dt>An MCP server</dt><dd>Four read-only tools over stdio, so the agent spending the money can read its own bill: what this branch has cost, the caps in force here, recent totals, the monthly budget. No socket, no network.</dd></div>
-      <div data-reveal><dt>Org policy</dt><dd>A cap your team publishes on a server you run, cached locally and applied as a ceiling: it can lower a cap, never raise one. The guard reads the cache and never waits on the network.</dd></div>
-      <div data-reveal><dt>Two controls, not eighteen</dt><dd>A date button that reads the range it applied, a <code>+ Filter</code> button, and removable chips for whatever is actually on. Pick a dimension and its values arrive with a search box and each value's share. Twenty-one views in a sidebar grouped by topic, collapsible to a rail of icons. A command palette with grouped commands and your recents. Hover any chart for a crosshair and every series at that point.</dd></div>
-      <div data-reveal><dt>A native menu bar app</dt><dd>Spend today, capacity meters with reset countdowns, forecasts with stated confidence, anomaly alerts, per-provider and per-model rows. Swift, not Electron.</dd></div>
-      <div data-reveal><dt>Honest cost</dt><dd>A versioned price table with a source for every rate. Service tiers applied as multipliers. Unpriced models show as unknown, never as $0.</dd></div>
-      <div data-reveal><dt>Three skins, both modes</dt><dd>Aurora, Terminal and Editorial in dark and light. Series colours belong to the mode, so switching skin never changes what a colour means.</dd></div>
-      <div data-reveal><dt>Digests and budgets</dt><dd>A weekly digest to your own Telegram, inbox or webhook. A monthly budget with projected-overrun alerts that fire once. Unpriced usage is not treated as $0. If the priced projection already approaches or exceeds the cap, that warning still fires; otherwise incomplete coverage makes the verdict unknown.</dd></div>
-      <div data-reveal><dt>One-file export</dt><dd>The whole dashboard, receipts included, in a single HTML file that opens from disk with no server.</dd></div>
-    </dl>
-    <figure class="shot" data-reveal style="margin-top:32px">
-      <img src="docs/media/filters-aurora-dark.png" alt="The TokenFlow dashboard filtered to two models: a date button, a Filter button and one removable chip reading Model: claude-sonnet-4-20250514 +1, with every figure on the page narrowed to that slice" loading="lazy" width="2880" height="2000">
-      <figcaption>Filtering, on synthetic demo data. A date button, a <code>+ Filter</code> button, and a chip for whatever is actually on. Pick two models and every number narrows, including the plain-language insight at the top.</figcaption>
-    </figure>
-  </div>
-</section>
-
-<section aria-labelledby="faq-h">
-  <div class="wrap">
-    <div class="section-head" data-reveal><h2 id="faq-h">Fair questions.</h2></div>
-    <div class="faq" data-reveal>
-      <details><summary>Is my data sent anywhere?</summary><p>Not unless you send it. There is no telemetry and no hosted service. Adapters read token counts and metadata and discard prompt text, source code and file contents, and everything lives in ~/.tokenflow, which you can back up or delete. The paths that can leave the machine are all opt-in and all point at an address you chose: a folder you already sync, a team server you run, your own git remote for receipt notes, and a policy pull from that same team server. The MCP server is local stdio with no socket at all.</p></details>
-      <details><summary>How is a receipt bounded?</summary><p>By branch and by merge. A pull request owns the turns on its branch up to the merge, including work done before it was opened. Turns after the merge are reported beside it. Sessions on a detached HEAD are reported as unattributed, never guessed.</p></details>
-      <details><summary>Can I trust the cost estimates?</summary><p>Every built-in rate records its source URL and fetch date. Service tiers are applied as multipliers per request. Models without a published rate show blank with a reason, and every total states how many turns it priced.</p></details>
-      <details><summary>Does the guard need anything installed on a server?</summary><p>No. It is a Claude Code hook that runs on your machine, reads the live transcript incrementally, and prints its verdict. With no thresholds declared it never blocks.</p></details>
-      <details><summary>Why does macOS warn on first launch?</summary><p>The app is unsigned because there is no Apple Developer account behind this free project. Right-click the app, choose Open, then Open again. The gate appears once.</p></details>
-    </div>
-  </div>
-</section>
-
-<section class="final" aria-labelledby="final-h">
-  <div class="wrap" data-reveal>
-    <h2 id="final-h">Point it at your logs. Know what a pull request costs.</h2>
-    <p class="lede" style="margin-top:16px">Free and open source under MIT. Your tokens never leave your machine.</p>
-    <div class="cta">
-      <a class="btn primary" href="demo/#tab=receipts">Open the live demo</a>
-      <a class="btn" href="#install">Install in one line</a>
-    </div>
-  </div>
-</section>
-
-<footer>
-  <div class="wrap">
-    <span>TokenFlow is released under the <a href="https://github.com/vimoxshah/tokenflow/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>. Copyright 2026 Vimox Shah and contributors.</span>
-    <span><a href="https://github.com/vimoxshah/tokenflow" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://github.com/vimoxshah/tokenflow/blob/main/docs/getting-started.md" target="_blank" rel="noopener noreferrer">Docs</a></span>
-  </div>
-</footer>
-
-<script src="main.js" defer></script>
-</body>
+      </section>
+      <div id="announce" class="sr" role="status"></div>
+      <section class="lab" id="economics">
+        <div class="wrap grid">
+          <div>
+            <div class="tag" id="findings-h">01 / Cache economics</div>
+            <h2 id="curve-h">Same tokens.<br /><em>Different price.</em></h2>
+            <p id="mc-desc">
+              Move some fresh input into cache reads. The token count stays fixed. The price changes
+              because each bucket has its own rate.
+            </p>
+            <p class="small">
+              This synthetic scenario assumes standard Claude Sonnet 4.6 rates and five-minute writes. It
+              can’t tell you why a cache missed or what you’ll pay.
+            </p>
+            <a
+              href="https://github.com/vimoxshah/tokenflow/blob/582109788cf2ecd4abf0522dd3c4aa7f45a3edd2/src/core/pricing.js#L113"
+              >Check the rates in source ↗︎</a
+            >
+          </div>
+          <div class="console">
+            <div class="tag"><span id="branch"></span><button id="reset">Reset ↺</button></div>
+            <div class="sum"><strong id="price"></strong><span id="total"></span></div>
+            <div id="marginal-chart" class="strip" aria-hidden="true"></div>
+            <label id="mc-title" for="mix"
+              >Cache reads as a share of fresh + read <span id="share" aria-hidden="true"></span
+            ></label>
+            <input type="range" id="mix" min="0" max="100" step="10" />
+            <table>
+              <caption class="sr">
+                Estimated cost for synthetic branch
+              </caption>
+              <thead>
+                <tr>
+                  <th>Bucket</th>
+                  <th>Tokens</th>
+                  <th>$/1M</th>
+                  <th>USD</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="how" class="wrap section">
+        <div class="tag">02 / In practice</div>
+        <h2 id="how-h">From first run to <em>code review.</em></h2>
+        <div class="grid workflow">
+          <div>
+            <p>
+              Start with the work on your machine. Setup finds supported sources. Refresh reads new
+              usage, and a receipt groups the records that carry your branch name.
+            </p>
+            <pre class="commands">
+tokenflow setup
+tokenflow refresh
+tokenflow receipt --repo api --branch feat/search</pre
+            >
+            <p class="small">
+              Example for an installed CLI. Replace the repository and branch with yours. Missing branch
+              names stay unattributed.
+            </p>
+            <a href="demo/#tab=receipts">Explore the synthetic dashboard ↗︎</a>
+          </div>
+          <div class="notes" id="faq-h">
+            <details open id="privacy">
+              <summary id="privacy-h">What stays local?</summary>
+              <p>
+                Personal analysis runs on your computer. The dashboard listens on loopback. Usage records
+                include counts and identifiers, so review exports before sharing. Team sync and GitHub
+                lookups are optional network actions.
+              </p>
+              <a href="https://github.com/vimoxshah/tokenflow#privacy--security"
+                >Read the privacy notes ↗︎</a
+              >
+            </details>
+            <details id="guard">
+              <summary id="guard-h">Can I flag a long session?</summary>
+              <p>
+                Run <code>tokenflow guard --install</code> to print a Claude Code hook configuration for
+                review. Choose warning thresholds before enabling it. Codex notifications are advisory.
+              </p>
+              <a href="https://github.com/vimoxshah/tokenflow/blob/main/docs/cli.md">Guard setup ↗︎</a>
+            </details>
+            <details>
+              <summary>Does the estimate match my bill?</summary>
+              <p>
+                A receipt can price usage at published rates. Subscription fees, negotiated rates and
+                credits may differ. TokenFlow keeps measured gateway costs separate from estimates.
+              </p>
+            </details>
+          </div>
+        </div>
+        <h3 class="gallery-title">Inside the dashboard</h3>
+        <p class="small">Synthetic examples from an earlier version. Open either screenshot at full size.</p>
+        <div class="grid gallery">
+          <a href="docs/media/receipts-aurora-dark.png">
+            <img
+              src="docs/media/receipts-aurora-dark.png"
+              alt="Receipts dashboard showing the share of estimated cost attributed to branches, the median branch cost and the most expensive branch."
+              width="2880" height="2000" loading="lazy"
+            />
+            Compare estimated costs by branch
+          </a>
+          <a href="docs/media/tickets-editorial-light.png">
+            <img
+              src="docs/media/tickets-editorial-light.png"
+              alt="Tickets dashboard empty state explaining that a ticket key is needed in branch names."
+              width="2880" height="2000" loading="lazy"
+            />
+            See the ticket attribution view
+          </a>
+        </div>
+      </section>
+      <section id="install">
+        <div class="wrap grid">
+          <div>
+            <div class="tag">03 / Install</div>
+            <h2 id="install-h">Run it <em>locally.</em></h2>
+            <p>MIT licensed. No TokenFlow account required.</p>
+            <a href="https://github.com/vimoxshah/tokenflow/blob/main/docs/getting-started.md"
+              >Getting started ↗︎</a
+            >
+          </div>
+          <div>
+            <div class="installers" role="group" aria-label="Installation method">
+              <button aria-pressed="true">Homebrew</button><button aria-pressed="false">npm</button
+              ><button aria-pressed="false">DMG</button>
+            </div>
+            <div id="method" aria-live="polite">
+              <div>
+                <pre class="commands">
+brew tap vimoxshah/tap https://github.com/vimoxshah/tokenflow
+brew install --cask tokenflow</pre
+                >
+                <button class="copy">Copy commands</button>
+                <p>
+                  macOS menu bar app · Node 22.5+ required. For a shell command, use npm. Review the
+                  <a href="https://github.com/vimoxshah/tokenflow#install"
+                    >unsigned app instructions ↗</a
+                  >.
+                </p>
+              </div>
+              <div>
+                <pre class="commands">npx @vimoxshah/tokenflow@latest setup</pre>
+                <button class="copy">Copy command</button>
+                <p>
+                  Node 22.5+ on macOS, Linux or Windows. Use the same npx prefix for refresh and receipt,
+                  or install the CLI with <code>npm install -g @vimoxshah/tokenflow</code>.
+                  <a href="https://www.npmjs.com/package/@vimoxshah/tokenflow"
+                    >Check the npm version ↗</a
+                  >
+                </p>
+              </div>
+              <div>
+                <a href="https://github.com/vimoxshah/tokenflow/releases/latest"
+                  >Open latest release ↗</a
+                >
+                <p>
+                  Download the DMG, drag TokenFlow into Applications and review the
+                  <a href="https://github.com/vimoxshah/tokenflow#install"
+                    >unsigned app instructions ↗</a
+                  >. Look for TF in the macOS menu bar.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer id="final-h" class="wrap">
+      <span>TokenFlow by <a href="https://vimoxshah.github.io/">Vimox Shah</a></span
+      ><a href="https://github.com/vimoxshah/tokenflow">GitHub ↗︎</a
+      ><a href="https://github.com/vimoxshah/tokenflow/blob/main/LICENSE">MIT</a><a href="#top">Top ↑</a>
+    </footer>
+    <script defer src="main.js"></script>
+  </body>
 </html>
