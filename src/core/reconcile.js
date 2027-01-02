@@ -1,7 +1,7 @@
 // Opt-in historical estimates. One versioned summary index is durable. Raw events,
 // ingestion offsets, cube and session files are never edited or restored.
 import fs from 'node:fs';
-import { priceCounts, countPrice, priceSummary } from '../analytics/receipt.js';
+import { priceCounts, countPrice, priceSummary, createReceiptBuilder } from '../analytics/receipt.js';
 import path from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { randomUUID, createHash } from 'node:crypto';
@@ -248,6 +248,89 @@ function inspect(useCache = false, poll = () => {}) {
   const result = { store, key, report, index, fingerprint, revision };
   if (useCache) cached = result;
   return result;
+}
+
+/** A current-day, read-only reporting correction. An unrelated invalid old
+ * shard must not suppress today's provable API estimates. The full-history
+ * opt-in/rollback and measured costs remain authoritative; nothing is written.
+ * The raw primary day must reconstruct every stored primary cube row before
+ * any corrected row or receipt is returned.
+ * @param {object} bundle
+ */
+export function reconcileLiveDay(bundle) {
+  try {
+    const { meta, cube, pricing } = bundle;
+    if (meta.pricingState !== 'review' || meta.includeOverlayDefault || readMarker()) return null;
+    const day = meta.today;
+    check(/^\d{4}-\d{2}-\d{2}$/.test(day));
+    if (!cube.rows.some(r => r[0] === day && r[12] === 'primary' && model.test(r[4]) && r[priced] < r[col('req')])) return null;
+    const p = paths();
+    const file = path.join(p.records, day.slice(0, 7) + '.jsonl');
+    const stats = () => [file, p.state, p.cube, p.pricing].map(f => fs.existsSync(f) ? stamp(fs.lstatSync(f)) : null).join('|');
+    const key = stats();
+    const stat = fs.lstatSync(file);
+    check(stat.isFile() && stat.size <= 512 * MiB && loadConfig().store?.keepRaw !== false);
+    const raw = new Store({ readOnly: true });
+    check(raw.state.lastRefresh === meta.lastRefresh);
+    const stale = raw.staleSet();
+    raw.resetCube();
+    const before = raw;
+    const deltas = new Map();
+    const book = buildPriceBook(pricing || {});
+    const receipts = createReceiptBuilder({ book, repoOf: rec => {
+      const name = rec.repository || rec.project;
+      return name ? path.basename(name) : null;
+    } });
+    let count = 0, changed = 0, unverifiedSonnet = 0;
+    const deadline = performance.now() + 12000;
+    const poll = () => check(performance.now() < deadline);
+    const res = readLines(file, line => {
+      let o;
+      try { o = JSON.parse(line); } catch { throw new Error('Invalid current shard.'); }
+      if (o.d !== day || o.ms !== 'primary' || stale.has(o.f + ':' + o.gn)) return;
+      check(++count <= 1000000 && Number.isFinite(Date.parse(o.ts)) && typeof o.so === 'string' && typeof o.p === 'string'
+        && [o.in, o.ou, o.cr, o.cw, o.cf, o.rs].every(n => n == null || (Number.isSafeInteger(n) && n >= 0))
+        && (o.cf ?? 0) <= (o.cw ?? 0) && (o.co == null || (Number.isFinite(o.co) && o.co >= 0))
+        && (o.cb == null || o.cb === 'estimated' || o.cb === 'measured') && (o.cb == null || o.co != null));
+      const base = before.addToCube(decodeRecord(o));
+      const value = correction(o, book);
+      if (o.co != null && model.test(o.m) && o.m.endsWith('sonnet-5-6') && value == null
+        && o.cb !== 'measured' && o.x?.price_source !== 'user' && o.x?.price_source !== 'anthropic-56'
+        && (o.x?.price_source !== 'anthropic' || o.cw && o.cf == null || o.cr > 0)) unverifiedSonnet++;
+      if (value != null) {
+        changed++;
+        const d = deltas.get(base) || { usd: 0, count: 0 };
+        d.usd += value - (o.co ?? 0);
+        if (o.co == null) d.count++;
+        deltas.set(base, d);
+      }
+      const rec = decodeRecord(value == null ? o : { ...o, co: value, cb: 'estimated', x: { ...o.x, price_source: 'anthropic-56' } });
+      receipts.add(rec);
+    }, { maxLineBytes: MiB, onChunk: poll });
+    check(res.offset === stat.size && count && stats() === key);
+    if (!changed) return null;
+    const originals = cube.rows.filter(r => r[0] === day && r[12] === 'primary');
+    check(originals.length === before.cubeMap().size);
+    const replacements = new Map();
+    for (const saved of originals) {
+      const k = saved.slice(0, CUBE_DIMS.length).join('\x01');
+      const base = before.cubeMap().get(k);
+      check(base && CUBE_MEASURES.every(name => {
+        const i = col(name);
+        return name === 'cost' || name === 'costMeasured'
+          ? Number.isFinite(saved[i]) && Math.abs(saved[i] - base[i]) < 0.0001
+          : saved[i] === base[i];
+      }));
+      const row = saved.slice();
+      const d = deltas.get(base);
+      if (!d) continue;
+      row[cost] = +(base[cost] + d.usd).toFixed(6);
+      row[priced] = base[priced] + d.count;
+      replacements.set(saved, row);
+    }
+    check(stats() === key);
+    return { cube: { ...cube, rows: cube.rows.map(row => replacements.get(row) || row) }, receipts: receipts.finish(), changed, unverifiedSonnet };
+  } catch { return null; }
 }
 
 export function reportingStore() {
