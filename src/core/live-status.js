@@ -20,7 +20,7 @@ import { estimateCoverage } from '../analytics/efficiency.js';
 import { computeView } from '../analytics/index.js';
 import { filterCube, filterSessions, indexCube, rank, finalize, sumRows, weekStart, addDays } from '../analytics/aggregate.js';
 import { loadConfig, paths, ensureDirs } from './config.js';
-import { reportingStore, pricingRevision } from './reconcile.js';
+import { reportingStore, pricingRevision, reconcileLiveDay } from './reconcile.js';
 import { readJson, decodeRecord } from './store.js';
 import { compact, usd, countdown } from './units.js';
 import { detectMilestones } from '../analytics/milestones.js';
@@ -91,7 +91,9 @@ function primaryPriceCoverage(ix, from, to, includeOverlay) {
  */
 export function buildLiveStatus(opt = {}) {
   const config = opt.config || loadConfig();
-  const b = opt.bundle || buildBundle({ config, receipts: false });
+  const stored = opt.bundle || buildBundle({ config, receipts: false });
+  const liveDay = reconcileLiveDay(stored);
+  const b = liveDay ? { ...stored, cube: liveDay.cube } : stored;
   const nowMs = opt.nowMs ?? Date.now();
   const v = computeView(b, {});
   const ix = indexCube(b.cube);
@@ -260,6 +262,17 @@ export function buildLiveStatus(opt = {}) {
     tzOffsetMinutes,
   });
 
+  if (liveDay) {
+    const receipt = liveDay.receipts;
+    const items = [];
+    for (const R of receipt.repos) {
+      for (const br of R.branches) items.push({ repo: R.repo, branch: br.key, pricingLabel: br.pricingLabel, costUsd: br.cost, turns: br.turns, sessions: br.sessions });
+      if (R.unattributed.turns > 0) items.push({ repo: R.repo, branch: null, pricingLabel: R.unattributed.pricingLabel, costUsd: R.unattributed.cost, turns: R.unattributed.turns, sessions: R.unattributed.sessions });
+    }
+    items.sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1));
+    recent.receiptsToday = { asOf: lastRefresh, pricing: receipt.pricing, pricingLabel: receipt.pricing.pricingLabel, totalCostUsd: receipt.totals.cost, items: items.slice(0, 3) };
+  }
+
   // Only split omitted requests when the primary record pass agrees with
   // the day cube. A retained subset or overlay must not invent precise counts.
   const day = estimateCoverage(todayRows, ix);
@@ -297,11 +310,11 @@ export function buildLiveStatus(opt = {}) {
     usage: {
       today: {
         ...usageSlice(todayM, {
-          ...day, pricingState: b.meta.pricingState, date: today,
+          ...day, pricingState: liveDay ? (liveDay.unverifiedSonnet ? 'review' : 'reconciled') : b.meta.pricingState, date: today,
           sessions: filterSessions(b.sessions, { from: today, to: today, includeOverlay }).length,
         }),
         ...counts,
-        unverifiedSonnet: b.meta.unverifiedSonnet,
+        unverifiedSonnet: liveDay ? liveDay.unverifiedSonnet : b.meta.unverifiedSonnet,
         costMeasured: counts.measuredRequests ? detail.measuredUsd : costOf(todayM).costMeasured,
       },
       yesterday: usageSlice(yesterdayM, { date: yesterday }),

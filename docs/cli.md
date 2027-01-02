@@ -620,6 +620,15 @@ The view fills missing estimates and corrects old built-in Sonnet 5.6 read
 rates. Missing cache-write duration, uncertain model names and aggregate
 Astra turns stay unresolved. The estimates represent listed token prices.
 
+When no historical view has been applied or explicitly rolled back, the live
+status can correct provable current-day Claude 5.6 estimates independently.
+It reconstructs every primary row for the current date from normalized
+records before a temporary in-memory correction. Missing or inconsistent
+current records retain the saved estimates and coverage; invalid older
+records cannot suppress a verified current-day amount. This live-only view
+does not change historical dashboard data, persisted records, or guard
+decisions. Full historical reconciliation and rollback remain explicit.
+
 The preview and apply each stream the complete normalized history and match
 it to both saved aggregates. Both default to a five-minute deadline, checked
 between chunks and before publishing. Set `--timeout-ms=600000` for ten minutes.
