@@ -11,19 +11,13 @@
  *   - It never returns prompt or code content. The stored records hold none,
  *     and the projection below is an allow-list rather than a delete-list so
  *     that a future metadata field cannot leak in by being added upstream.
- *   - It never scans the whole store. The session's own date range comes from
- *     the bundle's session rows, and only the months that range touches are
- *     read (widened by a day at each end, because a session row's date is a
- *     local calendar date and a record's timestamp is UTC).
+ *   - It limits turn selection to the session months plus a day either side.
+ *     Validation of an enabled reporting policy can also inspect the ledger.
  *
- * One field is served beyond the set this route was specified with:
- * `service_tier`. The browser prices each turn itself from the price book, and
- * the tier is a multiplier on that price (OpenAI priority and fast are 4x,
- * batch is 0.5x). Without it the anatomy tab would quietly disagree with the
- * Cost tab on exactly the sessions that cost the most. It is a billing
- * dimension the cube already carries, not content.
+ * Only the reporting amount and a fixed basis label travel with each turn.
+ * A null amount stays unknown even if today's price book matches the model.
  */
-import { Store } from '../../core/store.js';
+import { reportingStore } from '../../core/reconcile.js';
 import { MEASUREMENT } from '../../core/schema.js';
 import { addDays } from '../../analytics/aggregate.js';
 
@@ -82,6 +76,8 @@ function slim(o) {
     // The billing tier changes what an identical turn costs (OpenAI priority
     // is 4x), so pricing in the browser needs it to agree with the Cost tab.
     service_tier: o.tr ?? null,
+    reportedUsd: Number.isFinite(o.co) && o.co >= 0 ? o.co : null,
+    measured: o.cb === 'measured',
     category: o.k ?? null,
     request_id: o.rq ?? null,
     // No adapter records a parent link today: Claude Code marks a sidechain and
@@ -109,7 +105,7 @@ function handleSession(req, res, url, ctx) {
   const to = addDays(first > last ? first : last, 1);
   const months = monthsBetween(from, to);
 
-  const store = new Store();
+  const store = reportingStore();
   const matched = [];
   let scanned = 0;
   store.scanRecords((o) => {
@@ -141,6 +137,7 @@ function handleSession(req, res, url, ctx) {
     },
     months,
     scanned,
+    pricingState: store.pricingState,
     total: matched.length,
     returned: records.length,
     cap: RECORD_CAP,

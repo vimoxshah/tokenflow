@@ -16,10 +16,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildBundle } from './bundle.js';
+import { estimateCoverage } from '../analytics/efficiency.js';
 import { computeView } from '../analytics/index.js';
 import { filterCube, filterSessions, indexCube, rank, finalize, sumRows, weekStart, addDays } from '../analytics/aggregate.js';
 import { loadConfig, paths, ensureDirs } from './config.js';
-import { readJson, Store, decodeRecord } from './store.js';
+import { reportingStore, pricingRevision } from './reconcile.js';
+import { readJson, decodeRecord } from './store.js';
 import { compact, usd, countdown } from './units.js';
 import { detectMilestones } from '../analytics/milestones.js';
 import { lockIsLive, readLock } from './watch-lock.js';
@@ -47,13 +49,14 @@ function costOf(m) {
 
 /**
  * @param {object} m
- * @param {{date?:string, sessions?:number, pricedRequests?:number, unpricedRequests?:number, priceCoverage?:number|null}} [extra]
+ * @param {{date?:string, pricingState?:string, sessions?:number} & Partial<ReturnType<typeof estimateCoverage>>} [extra]
  */
 function usageSlice(m, extra = {}) {
   return {
     tokens: { total: m.total, input: m.in, output: m.out, cacheRead: m.cr, cacheWrite: m.cw },
     requests: m.req,
     ...costOf(m),
+    unpricedRequests: Math.max(0, m.req - m.costReq),
     ...extra,
   };
 }
@@ -113,17 +116,17 @@ export function buildLiveStatus(opt = {}) {
   // rankings — an "unknown · 0 tok" row is noise, not information.
   const providersToday = rank(todayRows, ix, (r) => r[ix.d.p])
     .filter((g) => g.m.total > 0).slice(0, 5)
-    .map((g) => ({ key: g.key, tokens: g.m.total, requests: g.m.req, ...costOf(g.m) }));
+    .map((g) => ({ key: g.key, tokens: g.m.total, requests: g.m.req, unpricedRequests: g.m.req - g.m.costReq, ...costOf(g.m) }));
   const modelsToday = rank(todayRows, ix, (r) => r[ix.d.m])
     .filter((g) => g.m.total > 0).slice(0, 5)
-    .map((g) => ({ key: g.key, tokens: g.m.total, requests: g.m.req, ...costOf(g.m) }));
+    .map((g) => ({ key: g.key, tokens: g.m.total, requests: g.m.req, unpricedRequests: g.m.req - g.m.costReq, ...costOf(g.m) }));
   // By SOURCE (the tool that wrote the log: claude-code, opencode, hermes,
   // git, …). Provider answers "who made the model"; source answers "which
   // app did I use" — hermes traffic shows here even when its models belong
   // to other vendors.
   const sourcesToday = rank(todayRows, ix, (r) => r[ix.d.c])
     .filter((g) => g.m.total > 0).slice(0, 6)
-    .map((g) => ({ key: g.key, tokens: g.m.total, requests: g.m.req, ...costOf(g.m) }));
+    .map((g) => ({ key: g.key, tokens: g.m.total, requests: g.m.req, unpricedRequests: g.m.req - g.m.costReq, ...costOf(g.m) }));
 
   // ---- rolling windows (measured locally — CodexBar-style "current window") --
   // Hour-granular slices of the cube: the boundary is the top of an hour, so a
@@ -234,7 +237,8 @@ export function buildLiveStatus(opt = {}) {
   const recentDays = v.daily.slice(-14).map((d) => ({
     key: d.key,
     total: d.total || 0,
-    cost: Number(d.cost) || 0,
+    cost: d.costReq > 0 ? d.cost : null,
+    unpricedRequests: d.req - d.costReq,
     active: !!d.tokenActive,
   }));
   const milestones = detectMilestones(v.daily);
@@ -256,8 +260,23 @@ export function buildLiveStatus(opt = {}) {
     tzOffsetMinutes,
   });
 
+  // Only split omitted requests when the primary record pass agrees with
+  // the day cube. A retained subset or overlay must not invent precise counts.
+  const day = estimateCoverage(todayRows, ix);
+  const detail = recent.receiptsToday.pricing;
+  const complete = !includeOverlay && b.meta.pricingState !== 'stale'
+    && day.pricedRequests === detail.estimatedTurns
+    && day.unpricedRequests === detail.measuredTurns + detail.unknownTurns
+    && Math.abs(detail.estimatedUsd - todayM.cost) < 0.001
+    && Math.abs(detail.measuredUsd - todayM.costMeasured) < 0.001;
+  const counts = {
+    unknownRequests: complete ? detail.unknownTurns : null,
+    measuredRequests: complete ? detail.measuredTurns : null,
+  };
   return {
     schema: STATUS_SCHEMA,
+    pricingRevision: b.meta.pricingRevision,
+    pricingState: b.meta.pricingState,
     generatedAt: new Date(nowMs).toISOString(),
     appVersion: b.meta.appVersion,
     demo: b.meta.demo,
@@ -276,7 +295,15 @@ export function buildLiveStatus(opt = {}) {
       coverage: b.health.coverage,
     },
     usage: {
-      today: usageSlice(todayM, { date: today, sessions: filterSessions(b.sessions, { from: today, to: today, includeOverlay }).length }),
+      today: {
+        ...usageSlice(todayM, {
+          ...day, pricingState: b.meta.pricingState, date: today,
+          sessions: filterSessions(b.sessions, { from: today, to: today, includeOverlay }).length,
+        }),
+        ...counts,
+        unverifiedSonnet: b.meta.unverifiedSonnet,
+        costMeasured: counts.measuredRequests ? detail.measuredUsd : costOf(todayM).costMeasured,
+      },
       yesterday: usageSlice(yesterdayM, { date: yesterday }),
       weekToDate: usageSlice(wtdM),
       monthToDate: usageSlice(mtdM, primaryPriceCoverage(ix, `${today.slice(0, 7)}-01`, today, includeOverlay)),
@@ -419,8 +446,9 @@ export function buildRecentActivity(opt) {
   const { pricing, guardPolicy, referenceMs, lastRefresh, today, tzOffsetMinutes: tzOff } = opt;
   const offsetMs = (tzOff || 0) * 60000;
   const book = buildPriceBook(pricing || {});
-  const store = new Store();
+  const store = reportingStore();
 
+  const label = v => (store.pricingState === 'stale' ? 'stale ' : store.unverifiedSonnet ? 'review ' : '') + v.pricingLabel;
   const firstBucket = hourStartMs(referenceMs, offsetMs) - (SPARK_HOURS - 1) * 3600000;
   const liveCutoffMs = referenceMs - LIVE_WINDOW_MINUTES * 60000;
   const months = [...new Set([
@@ -485,6 +513,7 @@ export function buildRecentActivity(opt) {
       lastActivityAt: v.last,
       turns: v.turns,
       subagentTurns: v.subagentTurns,
+      pricingLabel: label(v),
       costUsd: v.cost,
       coverage: v.coverage,
       contextTokens: v.contextTokens,
@@ -497,9 +526,9 @@ export function buildRecentActivity(opt) {
   const receipts = receiptBuilder.finish();
   const items = [];
   for (const R of receipts.repos) {
-    for (const br of R.branches) items.push({ repo: R.repo, branch: br.key, costUsd: br.cost, turns: br.turns, sessions: br.sessions });
+    for (const br of R.branches) items.push({ repo: R.repo, branch: br.key, pricingLabel: label(br), costUsd: br.cost, turns: br.turns, sessions: br.sessions });
     if (R.unattributed.turns > 0) {
-      items.push({ repo: R.repo, branch: null, costUsd: R.unattributed.cost, turns: R.unattributed.turns, sessions: R.unattributed.sessions });
+      items.push({ repo: R.repo, branch: null, pricingLabel: label(R.unattributed), costUsd: R.unattributed.cost, turns: R.unattributed.turns, sessions: R.unattributed.sessions });
     }
   }
   items.sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1));
@@ -530,7 +559,7 @@ export function buildRecentActivity(opt) {
 
   return {
     liveSessions: { asOf: lastRefresh, windowMinutes: LIVE_WINDOW_MINUTES, sessions: liveSessionsList },
-    receiptsToday: { asOf: lastRefresh, totalCostUsd: receipts.totals.cost, items: items.slice(0, 3) },
+    receiptsToday: { asOf: lastRefresh, pricing: receipts.pricing, pricingLabel: label(receipts.pricing), totalCostUsd: receipts.totals.cost, items: items.slice(0, 3) },
     guard: { policy, declared, lastVerdict },
     sparklines: {
       hours: Array.from({ length: SPARK_HOURS }, (_, i) => new Date(firstBucket + i * 3600000).toISOString()),
@@ -603,7 +632,9 @@ export function currentStatus(opt = {}) {
     // Budget callers cannot use an older watcher snapshot that lacks coverage
     // fields: every request would look unpriced. Other surfaces keep the cache.
     const coverageOk = !opt.requireCoverage || mtd == null || hasCoverage;
-    if (age <= maxAgeMs && coverageOk) {
+    let samePricing = false;
+    try { samePricing = (cached.pricingRevision || '') === pricingRevision(); } catch { /* recompute stale */ }
+    if (age <= maxAgeMs && coverageOk && samePricing && cached.pricingState !== 'stale') {
       return { status: withComputedFreshness(cached), fromWatch: true };
     }
   }
@@ -669,7 +700,7 @@ export function barLine(status, mode = 'auto', prefix = 'TF') {
 
   if (mode === 'cost' || (mode === 'auto' && !parts.length)) {
     const c = t.cost ?? t.costMeasured;
-    if (c !== null && c !== undefined) parts.push(money(c));
+    if (c !== null && c !== undefined) parts.push(money(c) + (t.cost == null ? ' measured' : t.unpricedRequests > 0 ? ' partial' : '') + (t.pricingState === 'stale' ? ' stale' : ''));
   }
   if (mode === 'tokens' || ((mode === 'auto' || mode === 'cost') && parts.length === 0)) {
     const todayTotal = t.tokens?.total ?? 0;
@@ -695,8 +726,17 @@ function tooltipFor(status) {
   const u = status.usage?.today || {};
   const bits = [];
   bits.push(`Today ${compactTokens(u.tokens?.total ?? 0)} tokens`);
-  const c = u.cost ?? u.costMeasured;
-  if (c != null) bits.push(money(c));
+  if (u.pricingState === 'stale') bits.push('Stale pricing, using saved amounts');
+  if (u.pricingState === 'review') bits.push(u.unverifiedSonnet
+    ? `${u.unverifiedSonnet} stored Sonnet estimates unverified across history` : 'Review historical pricing');
+  if (u.cost != null) bits.push(money(u.cost) + ' est.');
+  if (u.costMeasured != null) bits.push(money(u.costMeasured) + ' measured');
+  if (u.unpricedRequests > 0) {
+    if (u.unknownRequests != null && u.unpricedRequests) bits.push(`${u.unknownRequests} unknown · ${u.measuredRequests} measured`);
+    bits.push(`${u.pricedRequests}/${u.coverageRequests} requests estimated (${u.unpricedRequests} excluded)`);
+    bits.push(u.pricedTokens == null ? `Token split unknown (${u.unresolvedTokens} in mixed groups)`
+      : `${u.pricedTokens}/${u.coverageTokens} reported tokens on estimated requests`);
+  }
   if (status.usage?.weekToDate?.tokens?.total != null) {
     bits.push(`Week ${compactTokens(status.usage.weekToDate.tokens.total)}`);
   }

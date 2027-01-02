@@ -155,7 +155,9 @@ export function generateInsights(c) {
 
   // ---- cost --------------------------------------------------------------
   if (c.cost) {
-    if (c.cost.estimated !== null && c.cost.coverage !== null && c.cost.coverage > 0.5) {
+    if (c.cost.estimated !== null && c.cost.unpricedRequests > 0) {
+      add('💵', `Partial estimate ${money(c.cost.estimated)} across ${c.cost.pricedRequests} of ${c.cost.coverageRequests} requests. ${c.cost.unpricedRequests} excluded.`, 'cost', 33);
+    } else if (c.cost.estimated !== null && c.cost.coverage !== null && c.cost.coverage > 0.5) {
       add('💵', `Estimated spend ${money(c.cost.estimated)} (${pct(c.cost.coverage)} of requests priced) — about ${money(c.cost.perMillionTokens)} per million tokens.`, 'cost', 33);
     } else if (c.cost.unpriced?.length) {
       const top = c.cost.unpriced[0];

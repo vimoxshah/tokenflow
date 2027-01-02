@@ -390,6 +390,8 @@ test('tools/call tokenflow_budget: the cap, the month so far, and a projection l
   assert.equal(typeof b.priceCoverage, 'number');
   assert.equal(typeof b.unpricedRequests, 'number');
   assert.equal(typeof b.pricedRequests, 'number');
+  assert.ok(b.costMeasured === null || typeof b.costMeasured === 'number');
+  assert.notEqual(b.costMeasured, 0, 'missing measured cost stays null, never $0');
   // Date-relative mock data can land in approaching / over / unknown depending
   // on the calendar. The invariant is only that incomplete coverage is never
   // reported as safe.

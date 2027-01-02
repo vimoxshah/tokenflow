@@ -36,6 +36,12 @@ export const PRICING_TABLE_VERSION = '2026-08-20';
 
 /** Where each group of rates came from. Surfaced by `tokenflow pricing --sources`. */
 export const PRICING_SOURCES = {
+  'anthropic-56': {
+    url: 'https://platform.claude.com/docs/en/about-claude/pricing',
+    fetched: '2026-12-30',
+    confidence: 'official',
+    note: 'Claude API and global Bedrock IDs for Opus and Sonnet 5.6 only.',
+  },
   anthropic: {
     url: 'https://platform.claude.com/docs/en/about-claude/pricing',
     fetched: '2026-12-16',
@@ -91,10 +97,12 @@ export const BUILTIN_PRICES = [
   // below re-checked against the same page on 2026-12-16 ----------------------
   // Newer models first: first match wins, and several older patterns are
   // prefixes of the newer IDs (`claude-sonnet-5` also matches `-5-5`).
+  { match: '^claude-opus-5-6$|^global\\.anthropic\\.claude-opus-5-6$', in: 4, out: 20, cacheRead: 0.2, cacheWrite: 5, cacheRefresh: 8, src: 'anthropic-56' },
+  { match: '^claude-sonnet-5-6$|^global\\.anthropic\\.claude-sonnet-5-6$', in: 2, out: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheRefresh: 4, src: 'anthropic-56' },
   { match: 'claude-(fable|mythos)-5-2', in: 8, out: 40, cacheRead: 0.2, cacheWrite: 10, cacheRefresh: 16, src: 'anthropic' },
   { match: 'claude-(fable|mythos)-5-1', in: 10, out: 50, cacheRead: 0.25, cacheWrite: 12.5, cacheRefresh: 20, src: 'anthropic' },
   { match: '^claude-opus-5-5$|^anthropic/claude-opus-5-5$|^((global|us|eu|apac)\\.)?anthropic\\.claude-opus-5-5$', in: 4, out: 20, cacheRead: 0.2, cacheWrite: 5, cacheRefresh: 8, src: 'anthropic' },
-  { match: 'claude-sonnet-5-5', in: 2, out: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheRefresh: 4, src: 'anthropic' },
+  { match: '^claude-sonnet-5-5$|^anthropic/claude-sonnet-5-5$|^((global|us|eu|apac)\\.)?anthropic\\.claude-sonnet-5-5$', in: 2, out: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheRefresh: 4, src: 'anthropic' },
   // Haiku 5.5 charges 5x for prompts over 100K tokens ($0.50 in / $2.50 out);
   // this is the up-to-100K rate, so a long-prompt Haiku workload is under-estimated.
   { match: 'claude-haiku-5-5', in: 0.1, out: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheRefresh: 0.2, src: 'anthropic' },
@@ -109,7 +117,7 @@ export const BUILTIN_PRICES = [
       + '|^claude-opus-4-5[-@]20251101$',
     in: 5, out: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheRefresh: 10, src: 'anthropic',
   },
-  { match: 'claude-sonnet-5', in: 2, out: 10, cacheRead: 0.2, cacheWrite: 2.5, cacheRefresh: 4, src: 'anthropic' },
+  { match: '^claude-sonnet-5$|^anthropic/claude-sonnet-5$|^((global|us|eu|apac)\\.)?anthropic\\.claude-sonnet-5$', in: 2, out: 10, cacheRead: 0.2, cacheWrite: 2.5, cacheRefresh: 4, src: 'anthropic' },
   { match: 'claude-sonnet-4-(6|5)|claude-sonnet-4($|-2)', in: 3, out: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheRefresh: 6, src: 'anthropic' },
   { match: 'claude-haiku-4-5|claude-4-5-haiku', in: 1, out: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheRefresh: 2, src: 'anthropic' },
   { match: 'claude-(3-5-haiku|haiku-3-5)', in: 0.8, out: 4, cacheRead: 0.08, cacheWrite: 1, cacheRefresh: 1.6, src: 'legacy' },
@@ -290,6 +298,11 @@ export function estimateCost(tok, model, provider, book, opt = {}) {
   // the two are billed at different rates.
   const refresh = tok.cache_refresh_tokens ?? null;
   const write = tok.cache_write_tokens ?? null;
+  // 5.6 writes have two rates. An absent TTL split cannot establish either.
+  if (p.src === 'anthropic-56' && ((write > 0 && refresh === null) || refresh > (write ?? 0)
+      || (tier && !['standard','auto','default','batch'].includes(tier)) || tok.metadata?.speed === 'fast')) {
+    return { cost: null, basis: null, partial: true, tier, tierMult: tm, src: p.src };
+  }
   if (refresh !== null && write !== null && p.cacheRefresh !== null) {
     add(Math.max(0, write - refresh), p.cacheWrite);
     add(refresh, p.cacheRefresh);

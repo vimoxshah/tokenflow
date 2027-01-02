@@ -17,7 +17,7 @@ const NL = 0x0a;
 /**
  * @param {string} file
  * @param {(line:string, offsetAfter:number)=>void} onLine
- * @param {{start?:number, must?:string[], chunkSize?:number, maxBytes?:number}} [opt]
+ * @param {{start?:number, must?:string[], chunkSize?:number, maxBytes?:number, maxLineBytes?:number, onChunk?:(chunk:Buffer)=>void}} [opt]
  *   must: if given, a line is only decoded+delivered when it contains at least
  *         one of these ASCII substrings (checked on the raw buffer).
  * @returns {{offset:number, bytes:number, lines:number, delivered:number, truncated:boolean}}
@@ -44,12 +44,14 @@ export function readLines(file, onLine, opt = {}) {
       const want = Math.min(chunkSize, limit - pos);
       const read = fs.readSync(fd, chunk, 0, want, pos);
       if (read <= 0) break;
+      opt.onChunk?.(chunk.subarray(0, read));
       pos += read;
       buf = buf.length === 0 ? Buffer.from(chunk.subarray(0, read)) : Buffer.concat([buf, chunk.subarray(0, read)]);
 
       let searchFrom = 0;
       let nl;
       while ((nl = buf.indexOf(NL, searchFrom)) !== -1) {
+        if (nl - searchFrom > (opt.maxLineBytes ?? Infinity)) throw new Error('Oversize normalized record.');
         const raw = buf.subarray(searchFrom, nl);
         lines++;
         lineStart += raw.length + 1;
@@ -61,6 +63,7 @@ export function readLines(file, onLine, opt = {}) {
         onLine(raw.toString('utf8'), lastComplete);
       }
       buf = buf.subarray(searchFrom);
+      if (buf.length > (opt.maxLineBytes ?? Infinity)) throw new Error('Oversize normalized record.');
     }
     // A trailing line with no newline is deliberately NOT consumed: the writer
     // may still be appending to it. It will be picked up on the next refresh.

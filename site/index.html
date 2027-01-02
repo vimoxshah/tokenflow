@@ -12,7 +12,7 @@
     <meta property="og:title" content="TokenFlow. The cost of every pull request." />
     <meta
       property="og:description"
-      content="Receipts for every branch and a guard that acts mid-session, computed from the agent logs on your own machine. Nothing leaves it."
+      content="Track branch costs and flag long sessions from local coding agent logs. Team sync and GitHub lookups are optional network actions."
     />
     <meta property="og:type" content="website" />
     <link
@@ -181,6 +181,26 @@ tokenflow receipt --repo api --branch feat/search</pre
               </p>
             </details>
           </div>
+        </div>
+        <h3 class="gallery-title">Inside the dashboard</h3>
+        <p class="small">Synthetic examples from an earlier version. Open either screenshot at full size.</p>
+        <div class="grid gallery">
+          <a href="docs/media/receipts-aurora-dark.png">
+            <img
+              src="docs/media/receipts-aurora-dark.png"
+              alt="Receipts dashboard showing the share of estimated cost attributed to branches, the median branch cost and the most expensive branch."
+              width="2880" height="2000" loading="lazy"
+            />
+            Compare estimated costs by branch
+          </a>
+          <a href="docs/media/tickets-editorial-light.png">
+            <img
+              src="docs/media/tickets-editorial-light.png"
+              alt="Tickets dashboard empty state explaining that a ticket key is needed in branch names."
+              width="2880" height="2000" loading="lazy"
+            />
+            See the ticket attribution view
+          </a>
         </div>
       </section>
       <section id="install">

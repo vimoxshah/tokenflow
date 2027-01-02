@@ -532,6 +532,15 @@ async function cmdExport() {
 // ================================================================== pricing ==
 
 async function cmdPricing() {
+  if (argv[1] === 'reconcile') {
+    if (argv.slice(2).some(a => !['--apply', '--rollback', '--json'].includes(a) && !/^--timeout-ms=\d+$/.test(a))) {
+      throw new Error('pricing reconcile [--apply | --rollback] [--timeout-ms=300000] [--json]');
+    }
+    const { reconcile } = await import('../src/core/reconcile.js');
+    const timeoutMs = Number(flags['timeout-ms'] ?? 300000);
+    console.log(JSON.stringify(reconcile({ apply: !!flags.apply, rollback: !!flags.rollback, timeoutMs }), null, 2));
+    return;
+  }
   if (argv[1] === 'diff') {
     const { run } = await import('../src/commands/pricing-diff.js');
     const file = argv[2];
@@ -1784,6 +1793,8 @@ function help(code = 0) {
     tokenflow pricing               show which models have a price, and from where
     tokenflow pricing --sources     provenance of every built-in rate + tier multipliers
     tokenflow pricing --set "m=3,15,0.3,3.75"
+    tokenflow pricing reconcile [--apply | --rollback]
+                                   preview or toggle historical Claude 5.6 estimates
     tokenflow pricing diff <table.json> [--apply] [--yes]
                                    compare a candidate price table to the current one
     tokenflow import <file>         CSV / JSON / JSONL / SQLite with field mapping

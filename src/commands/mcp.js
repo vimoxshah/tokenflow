@@ -378,12 +378,13 @@ function toolBudget() {
     state: st.state,
     month: st.monthKey ?? null,
     spentUsd: st.spent ?? null,
+    costMeasured: st.costMeasured ?? null,
     projectedUsd: st.projected ?? null,
     pricedRequests: st.pricedRequests ?? null,
     unpricedRequests: st.unpricedRequests ?? null,
     priceCoverage: st.priceCoverage ?? null,
     message: st.message ?? st.reason ?? null,
-    note: 'spentUsd is estimated from the local price table; projectedUsd is a trend, not a charge. Unpriced requests are excluded from spentUsd, never counted as $0.',
+    note: 'spentUsd is estimated from the local price table; costMeasured is gateway-billed spend and is never added to spentUsd; projectedUsd is a trend, not a charge. Unpriced requests are excluded from spentUsd, never counted as $0.',
   };
 }
 

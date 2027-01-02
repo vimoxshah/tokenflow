@@ -548,8 +548,23 @@ td i {
   height: 9px;
   margin-right: 8px;
 }
-.workflow {
+.workflow,
+.gallery {
   align-items: start;
+}
+.gallery-title {
+  margin: 40px 0 0;
+  font: 700 24px var(--l-display);
+}
+.gallery a {
+  min-width: 0;
+}
+.gallery img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 12px;
+  border-radius: 6px;
 }
 .commands {
   white-space: pre-wrap;

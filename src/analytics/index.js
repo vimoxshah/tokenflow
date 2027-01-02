@@ -29,7 +29,7 @@ import {
   calculateModelEfficiency, calculateInterfaceTrend,
 } from './dimensions.js';
 import { calculatePeakUsage, dayDetail } from './peak.js';
-import { calculateEfficiency, calculateCost, unpricedModels, calculateSessionProfile } from './efficiency.js';
+import { estimateCoverage, calculateEfficiency, calculateCost, unpricedModels, calculateSessionProfile } from './efficiency.js';
 import { calculatePeriodComparison, previousPeriod } from './comparison.js';
 import { calculateActivityProxies, calculateWorkSeries, calculateCorrelations, calculateActivityContrast } from './productivity.js';
 import { generateInsights } from './insights.js';
@@ -171,7 +171,7 @@ export function computeView(bundle, filters = {}) {
   // slice and report it beside the estimate, never inside it.
   const overlayRows = f.includeOverlay ? [] : filterCube(ix, { ...eff, includeOverlay: true }).filter((r) => r[ix.d.ms] === 'overlay');
   const overlay = overlayRows.length ? sumRows(overlayRows, ix) : null;
-  const cost = calculateCost(totals, {
+  const costTotals = calculateCost(totals, {
     sessions: sessions.length, activeDays: averages.activeDays, unpriced, tiers,
     // Tiers billed above the standard rate, so the UI can call them out.
     premiumTiers: ['priority', 'fast'],
@@ -179,6 +179,7 @@ export function computeView(bundle, filters = {}) {
     overlayRequests: overlay ? overlay.req : 0,
   });
 
+  const cost = { ...costTotals, ...estimateCoverage(rows, ix) };
   const providerGrowth = calculateDimensionGrowth(ix, 'p', eff, range);
   const modelGrowth = calculateDimensionGrowth(ix, 'm', eff, range);
 

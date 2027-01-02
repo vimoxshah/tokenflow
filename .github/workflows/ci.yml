@@ -52,6 +52,58 @@ jobs:
           # the e2e run is seeded by `tokenflow demo`, so the
           # "at least one real source" check has nothing real to find.
           TOKENFLOW_DEMO: '1'
+      - name: Build portable menu bar app and verify versions
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        shell: bash
+        env:
+          TOKENFLOW_PORTABLE: '1'
+        run: |
+          expected="$(node -p "require('./package.json').version")"
+          bash scripts/build-menubar-app.sh "$RUNNER_TEMP/menubar"
+          app="$RUNNER_TEMP/menubar/TokenFlow.app/Contents"
+          test -x "$app/MacOS/TokenFlow"
+          bundled="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
+          cli="$(node "$app/Resources/cli/package/bin/tokenflow.js" --version)"
+          echo "Package $expected, app $bundled, bundled CLI $cli"
+          test "$bundled" = "$expected"
+          test "$cli" = "$expected"
+      - name: Render synthetic menu bar pricing previews
+        id: pricing_preview
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 3
+        shell: bash
+        run: bash scripts/preview-pricing.sh
+      - name: Retain synthetic pricing previews for review
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-pricing-previews
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-light.png
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-dark.png
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-compact-light.png
+            ${{ steps.pricing_preview.outputs.work }}/png/pricing-compact-dark.png
+      - name: Check synthetic dashboard pricing in preinstalled Chrome
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 2
+        env:
+          HOME: ${{ steps.pricing_preview.outputs.work }}/home
+          CLAUDE_CONFIG_DIR: ${{ steps.pricing_preview.outputs.work }}/home/.claude
+          TOKENFLOW_HOME: ${{ steps.pricing_preview.outputs.work }}/store
+          TZ: ${{ steps.pricing_preview.outputs.tz }}
+        run: node scripts/preview-cost.js
+      - name: Retain synthetic dashboard preview for review
+        if: matrix.os == 'macos-latest' && matrix.node == '24.x'
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-cost-dashboard
+          retention-days: 1
+          if-no-files-found: error
+          path: ${{ steps.pricing_preview.outputs.work }}/png/cost.png
 
   typecheck:
     runs-on: ubuntu-latest

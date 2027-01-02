@@ -53,6 +53,7 @@ const SCALE = 2;
  */
 export const MEDIA = [
   { file: 'overview-aurora-dark.png', tab: 'overview', skin: 'aurora', mode: 'dark', note: 'README hero' },
+  { file: 'receipts-aurora-dark.png', tab: 'receipts', skin: 'aurora', mode: 'dark', note: 'landing page, receipts section' },
   { file: 'tickets-editorial-light.png', tab: 'tickets', skin: 'editorial', mode: 'light', note: 'README, cost per ticket' },
   { file: 'filters-aurora-dark.png', tab: 'overview', skin: 'aurora', mode: 'dark', action: 'filters', note: 'README and landing page, the filter bar carrying a chip' },
   { file: 'palette-aurora-dark.png', tab: 'overview', skin: 'aurora', mode: 'dark', action: 'palette', note: 'README, the command palette' },

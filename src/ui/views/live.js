@@ -193,7 +193,7 @@ function sessionCard(ctx, s, policy) {
 
   const spend = el('span', {}, [
     document.createTextNode(cost.text),
-    cost.priced ? el('span', { class: 'badge est live-est', text: 'est.', title: 'Estimated from the price book, not billed by the vendor.' }) : null,
+    cost.priced ? el('span', { class: 'badge est live-est', text: s.pricingLabel || 'est.', title: 'Mixed includes estimates and measured amounts. Partial excludes unpriced turns.' }) : null,
   ]);
   card.appendChild(statRow('spend', spend));
   if (cost.coverageText) card.appendChild(el('div', { class: 'hint live-session-note', text: cost.coverageText }));
@@ -268,7 +268,7 @@ function receiptsTodayCard(ctx, r, asOf) {
     where.appendChild(el('div', { class: 'hint', text: it.branch || 'n/a' }));
     row.appendChild(where);
     row.appendChild(el('div', { class: 'live-receipt-cost' }, [
-      document.createTextNode(it.costUsd === null || it.costUsd === undefined ? 'n/a' : usd(it.costUsd, 'n/a')),
+      document.createTextNode(it.costUsd === null || it.costUsd === undefined ? 'n/a' : usd(it.costUsd, 'n/a') + ' ' + (it.pricingLabel || '')),
     ]));
     row.appendChild(el('div', { class: 'hint live-receipt-n', text: countLabel(it.turns, 'turn') }));
     row.appendChild(el('div', { class: 'hint live-receipt-n', text: countLabel(it.sessions, 'session') }));
@@ -280,7 +280,7 @@ function receiptsTodayCard(ctx, r, asOf) {
   total.appendChild(el('div', { class: 'live-receipt-cost' }, [
     document.createTextNode(totalPriced ? usd(r.totalCostUsd, 'n/a') : 'n/a'),
     // "est." qualifies a figure. With no figure there is nothing to qualify.
-    totalPriced ? el('span', { class: 'badge est live-est', text: 'est.', title: 'Estimated from the price book, not billed by the vendor.' }) : null,
+    totalPriced ? el('span', { class: 'badge est live-est', text: r.pricingLabel || 'est.', title: 'Mixed includes estimates and measured amounts. Partial excludes unpriced turns.' }) : null,
   ]));
   // Two empty cells so the total lines up with the rows above it.
   total.appendChild(el('div', { class: 'live-receipt-n' }));
