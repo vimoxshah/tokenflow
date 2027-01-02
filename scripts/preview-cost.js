@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer } from '../src/server/server.js';
+import { checkSiteHistory } from './check-site-history.js';
 
 const work = path.dirname(process.env.TOKENFLOW_HOME);
 assert.equal(path.dirname(work), process.env.RUNNER_TEMP);
@@ -56,6 +57,7 @@ try {
   const png = Buffer.from(await request(session + '/screenshot'), 'base64');
   assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
   fs.writeFileSync(path.join(work, 'png', 'cost.png'), png);
+  await checkSiteHistory(request, session);
 } finally {
   if (session) await request(session, undefined, 'DELETE').catch(() => {});
   driver.kill();

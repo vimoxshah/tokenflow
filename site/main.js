@@ -92,6 +92,9 @@ cases.forEach(([name], i) => {
 slider.oninput = render;
 $('#reset').onclick = () => choose(index);
 choose(0);
+// Browsers can restore the range value *after* rebuilding the document on Back.
+// Recompute from the restored control on the next frame, also on bfcache resumes.
+window.addEventListener('pageshow', () => requestAnimationFrame(render));
 const buttons = document.querySelectorAll('.installers button');
 const panels = document.querySelectorAll('#method > div');
 function selectInstall(index) {
